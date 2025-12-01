@@ -1,0 +1,102 @@
+# Architecture
+
+> Living document. Stage 1 version: permissions, the foreign-object policy (ADR-1) and the sign-in limiter (ADR-2). Later stages add the ER diagram, video, WebSocket, embeddings and the remaining ADRs (see `docs/IMPLEMENTATION_PLAN.md` §8).
+
+## 1. Overview
+
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Next["web: Next.js 16<br/>RSC · Server Actions · proxy.ts"]
+    API["api: FastAPI<br/>REST · GraphQL · services.py"]
+    PG[("PostgreSQL")]
+
+    Browser -- "public reads (GET /courses) · CORS" --> API
+    Browser -- "pages, Server Actions (httpOnly cookie)" --> Next
+    Next -- "Authorization: Bearer <JWT>" --> API
+    API --> PG
+```
+
+- The JWT lives only in an httpOnly, Secure, SameSite=Lax cookie set by a Server Action. Browser JavaScript never sees it, and it is never put in `localStorage`.
+- Every page and Server Action checks the session in the data access layer (`web/lib/dal.ts` calls `GET /me`). `proxy.ts` only redirects early when there is no cookie, and it adds the CSP nonce and security headers.
+- Business rules live in `api/services.py`. REST routers and GraphQL resolvers both call it, and it knows nothing about HTTP.
+
+## 2. Permissions (Table 5.1 as implemented)
+
+Legend: **all** includes guests · **owner, admin**: a foreign object answers like a missing one (ADR-1) · a missing role or right gets **403** · no token or an invalid token on a non-`all` route gets **401**.
+
+| REST route | Access | Success | Errors (besides 401) |
+|---|---|---|---|
+| `GET /health` | all | 200 | 503 |
+| `POST /auth/register` | all | 201 | 409 `email-taken`, 422 |
+| `POST /auth/login` | all | 200 | 401 (one answer for any refusal), 422, 429 `rate-limited` |
+| `GET /me` | signed-in | 200 | — |
+| `GET /courses` (`is_elective`, `level`, `q` 2–100 chars, `sort`, `page`, `page_size`), `GET /courses/{id}` | all | 200 | 404 `course-not-found`, 422 |
+| `POST /courses/{id}/like` | signed-in | 200 | 404 |
+| `POST /courses` | admin | 201 | 403, 409 `course-id-taken`, 422 |
+| `PUT /courses/{id}` | admin | 200 | 403, 404, 422 |
+| `DELETE /courses/{id}` | admin | 204 | 403, 404, 409 `course-has-enrollments` |
+| `POST /enrollments` | owner, admin | 201 | 404 `course-not-found` / `student-not-found` (missing **or someone else's** `studentId`), 409 `already-enrolled`, 422 |
+| `DELETE /enrollments/{id}` | owner, admin | 204 | 404 `enrollment-not-found` (missing or someone else's) |
+| `GET /enrollments` | admin | 200 | 403 |
+| `GET /students/{id}`, `GET /students/{id}/enrollments` | owner, admin | 200 | 404 `student-not-found` |
+| `POST /students` | admin | 201 | 403, 409, 422 |
+| `GET /stats/courses` | all | 200 | — |
+
+| GraphQL | Access | Behaviour |
+|---|---|---|
+| `courses`, `course`, `Course.enrolledCount` | all | `limit` 1..100 |
+| `Course.enrollments` | admin | otherwise a GraphQL error |
+| `me` (with `student`) | signed-in | — |
+| `students`, `enrollments` | admin | `limit` 1..100 |
+| `student(id)`, `Student.enrollments` | owner, admin | missing or someone else's → the same `GraphQLError` (`NOT_FOUND`) |
+| `Student.email` | owner, admin | nullable: a refusal nulls only this field |
+| `enroll` | owner, admin | shared `can_access_student`; a missing or foreign `studentId` → `GraphQLError` `NOT_FOUND`; `course-not-found`, `already-enrolled` → `userErrors` |
+| `likeCourse` | signed-in | `course-not-found` → `userErrors` |
+| `createStudent` | admin | `email-taken` → `userErrors` |
+| Limits | — | depth ≤ 5, aliases ≤ 10, `MaskErrors`, introspection off in production |
+
+## 3. Known limitations
+
+These are out of scope by the specification (§2): e-mail confirmation, password recovery and 2FA; refresh tokens and token revocation (a token lives 15 minutes); one like per user (a like just increments the counter); several API instances (see ADR-2); payments, e-mail, translations and a mobile app.
+
+## 4. Decisions
+
+### ADR-1: 404, not 403, for someone else's objects
+
+- **What we chose:** on every "owner, admin" row, a student who asks for another student's object gets the same answer as for an object that does not exist. In REST that is `404` with the same problem type (`student-not-found`, `enrollment-not-found`). In GraphQL it is a `GraphQLError` with `extensions.code = "NOT_FOUND"`, never empty data. A missing role or right (a student on an admin route; later, a non-enrolled student on a lesson, an admin marking progress) is `403`, because there nothing is revealed about a specific object.
+- **Why:** a `403` for "exists but not yours" against a `404` for "does not exist" lets anyone enumerate ids: profiles, enrollments, later certificates. It is the IDOR / enumeration case from lecture 9. The owner always comes from the token. An id from the request is only a pointer.
+- **Consequence:** in GraphQL `enroll`, a missing `studentId` and someone else's `studentId` both raise the same `GraphQLError`. If the missing case went to `userErrors`, the difference would again reveal which ids exist (`docs/IMPLEMENTATION_PLAN.md`, R6).
+- **What we rejected:** `403` for foreign objects. It is easier to debug, but it leaks existence, and the rule must be uniform across all such rows.
+
+### ADR-2: Where the sign-in attempt counter lives
+
+- **What we chose:** an in-memory sliding window in the API process (`api/rate_limit.py`): at most 5 failed sign-ins per 15 minutes per e-mail, then `429 rate-limited` with `Retry-After`. A successful sign-in clears the counter. Failures, refusals (401/403/429) and registrations are written to stdout as JSON lines with the time and the e-mail or user id, never with passwords or tokens.
+- **Why:** the specification runs the API as a single uvicorn process. An in-memory structure is correct there, needs no extra infrastructure and is easy to explain.
+- **With two API instances:** each instance keeps its own counter, so an attacker gets 5 × N attempts, and a restart resets everything. The fix is shared storage: a Postgres table (`login_failures(email, at)` with an index and a `DELETE` of old rows), or Redis `INCR` with a 15-minute TTL.
+- **What a per-e-mail limit misses:** password spraying (one password tried against many e-mails), and targeted lockout: anyone can block a victim's sign-in for 15 minutes by failing 5 times. A real system adds a per-IP limit, exponential delays and CAPTCHA after repeated failures.
+- **What we rejected:** a `login_attempts` table for now, because it adds a write on every failed sign-in with no benefit for one process.
+
+## 5. Security notes (Stage 1)
+
+| Requirement | Where |
+|---|---|
+| SEC-02 Argon2id, password 15–128, no composition rules | `api/security.py`, `api/schemas.py` (`RegisterIn`) |
+| SEC-03 same answer and timing for a wrong e-mail or password | `api/auth.py` (`DUMMY_HASH`) |
+| SEC-04 SQL only through the ORM or parameters; `level`/`sort` are allowlists (`Literal`) | `api/routers/courses.py`; ruff rule `S608` in CI |
+| SEC-05 user text rendered as text (React escaping); `dangerouslySetInnerHTML` is not used anywhere | `web/app`, `web/components` |
+| SEC-06 CSP with a per-request nonce, `nosniff`, `Referrer-Policy`, HSTS in production | `web/proxy.ts` |
+| SEC-07 httpOnly/Secure/SameSite=Lax cookie; `next` accepts only internal paths; Server Actions are protected by Next.js's Origin-vs-Host check | `web/lib/session.ts`, `web/lib/safe-next.ts` |
+| SEC-08 exact CORS origin from `FRONTEND_ORIGIN`, no credentials, `X-Total-Count` exposed | `api/main.py` |
+| SEC-09 depth ≤ 5, aliases ≤ 10, limit 1..100, `MaskErrors`, introspection off in production | `api/graphql_api.py` |
+| SEC-10 no default `SECRET_KEY`, ≥ 32 characters; the example value is refused in production | `api/config.py` |
+| SEC-12 500/503 without traceback, SQL or addresses; audit log of 401/403/429 | `api/problem.py`, `api/logs.py` |
+
+Dependency audit, 2026-12-13: `pip-audit -r api/requirements.txt` and `npm audit --omit=dev` both report no vulnerabilities. Next.js was upgraded from 16.3.4 (the lab version) to 16.5.1 to fix a critical advisory.
+
+## 6. Libraries added (spec §4: record the choice)
+
+| Library | Why |
+|---|---|
+| `email-validator` (directly) | Checks e-mail syntax without DNS and allows the special-use `.test` domain that `check_all.py` uses (`check-<random>@example.test`) |
+| `@fontsource-variable/source-sans-3` (npm) | Self-hosted Source Sans 3 font: the build does not need `fonts.googleapis.com`, which matters for Docker builds without that network access |
