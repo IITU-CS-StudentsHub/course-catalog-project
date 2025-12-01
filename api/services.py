@@ -1,0 +1,218 @@
+"""Business rules shared by REST and GraphQL (API-04). Nothing here knows about HTTP."""
+
+from collections.abc import Callable
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from models import Course, Enrollment, Student, User
+
+# Constraint name -> code. Names come from the naming_convention in db.py.
+CONSTRAINT_ERRORS = {
+    "students_email_key": "email-taken",
+    "users_email_key": "email-taken",
+    "enrollments_course_id_student_id_key": "already-enrolled",
+    "enrollments_course_id_fkey": "course-not-found",
+    "enrollments_student_id_fkey": "student-not-found",
+    "courses_pkey": "course-id-taken",
+}
+
+MESSAGES = {
+    "email-taken": "This e-mail is already registered",
+    "already-enrolled": "The student is already enrolled in this course",
+    "course-not-found": "Course not found",
+    "student-not-found": "Student not found",
+    "enrollment-not-found": "Enrollment not found",
+    "course-id-taken": "A course with this id already exists",
+    "course-has-enrollments": "The course has enrollments and cannot be deleted",
+}
+
+
+class ServiceError(Exception):
+    """An expected error with a code that REST and GraphQL translate in their own way."""
+
+    def __init__(self, code: str, message: str | None = None):
+        message = message or MESSAGES.get(code, code)
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+# --- post-commit events (RT-01): published only after a successful commit ------
+
+EventPublisher = Callable[[list[dict]], None]
+_publishers: list[EventPublisher] = []
+
+
+def add_event_publisher(publisher: EventPublisher) -> None:
+    _publishers.append(publisher)
+
+
+def emit(db: Session, event_type: str, **payload) -> None:
+    db.info.setdefault("pending_events", []).append({"type": event_type, **payload})
+
+
+def commit(db: Session, overrides: dict[str, str] | None = None) -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        db.info.pop("pending_events", None)
+        diag = getattr(getattr(exc, "orig", None), "diag", None)
+        constraint = getattr(diag, "constraint_name", None)
+        mapping = {**CONSTRAINT_ERRORS, **(overrides or {})}
+        if constraint in mapping:
+            raise ServiceError(mapping[constraint]) from exc
+        raise
+    events = db.info.pop("pending_events", [])
+    if events:
+        for publisher in _publishers:
+            publisher(events)
+
+
+# --- access helpers -------------------------------------------------------------
+
+
+def can_access_student(user: User, student_id: int) -> bool:
+    """An administrator sees everyone, a student only themselves (owner from the token)."""
+    return user.role == "admin" or (user.student_id is not None and user.student_id == student_id)
+
+
+def get_student_for(db: Session, user: User, student_id: int) -> Student:
+    """Someone else's profile is indistinguishable from a missing one (ADR-1: 404)."""
+    if not can_access_student(user, student_id):
+        raise ServiceError("student-not-found")
+    student = db.get(Student, student_id)
+    if student is None:
+        raise ServiceError("student-not-found")
+    return student
+
+
+def normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+# --- registration and students ---------------------------------------------------
+
+
+def register_student(db: Session, email: str, name: str, password_hash: str) -> User:
+    """One transaction: the student profile and the user (FR-03). No orphans on failure."""
+    email = normalize_email(email)
+    student = Student(name=name.strip(), email=email)
+    db.add(student)
+    try:
+        db.flush()
+        user = User(email=email, password_hash=password_hash, role="student", student_id=student.id)
+        db.add(user)
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise ServiceError("email-taken") from None
+    commit(db)
+    return user
+
+
+def create_student(db: Session, name: str, email: str) -> Student:
+    student = Student(name=name.strip(), email=normalize_email(email))
+    db.add(student)
+    commit(db)
+    return student
+
+
+# --- courses ------------------------------------------------------------------------
+
+
+def enrolled_count_subquery():
+    return (
+        select(func.count(Enrollment.id))
+        .where(Enrollment.course_id == Course.id)
+        .correlate(Course)
+        .scalar_subquery()
+    )
+
+
+def get_course(db: Session, course_id: str) -> Course:
+    course = db.get(Course, course_id)
+    if course is None:
+        raise ServiceError("course-not-found")
+    return course
+
+
+def enrolled_count(db: Session, course_id: str) -> int:
+    return db.scalar(select(func.count(Enrollment.id)).where(Enrollment.course_id == course_id)) or 0
+
+
+def like_course(db: Session, course_id: str) -> Course:
+    stmt = (
+        update(Course)
+        .where(Course.id == course_id)
+        .values(likes=Course.likes + 1)
+        .returning(Course)
+    )
+    course = db.scalars(stmt).one_or_none()
+    if course is None:
+        db.rollback()
+        raise ServiceError("course-not-found")
+    emit(db, "course.liked", courseId=course.id, likes=course.likes)
+    commit(db)
+    return course
+
+
+def create_course(db: Session, data: dict) -> Course:
+    course = Course(**data)
+    db.add(course)
+    emit(db, "course.updated", courseId=course.id)
+    commit(db)
+    return course
+
+
+def update_course(db: Session, course_id: str, data: dict) -> Course:
+    course = get_course(db, course_id)
+    for key, value in data.items():
+        setattr(course, key, value)
+    emit(db, "course.updated", courseId=course.id)
+    commit(db)
+    return course
+
+
+def delete_course(db: Session, course_id: str) -> None:
+    course = get_course(db, course_id)
+    db.delete(course)
+    emit(db, "course.deleted", courseId=course_id)
+    # Same FK, different meaning: on delete it is a conflict, not a missing course (FR-07).
+    commit(db, overrides={"enrollments_course_id_fkey": "course-has-enrollments"})
+
+
+# --- enrollments --------------------------------------------------------------------
+
+
+def enroll(db: Session, user: User, course_id: str, student_id: int | None) -> Enrollment:
+    if student_id is None:
+        if user.student_id is None:
+            raise ServiceError("student-not-found", "studentId is required for this account")
+        student_id = user.student_id
+    if not can_access_student(user, student_id):
+        raise ServiceError("student-not-found")
+    enrollment = Enrollment(course_id=course_id, student_id=student_id)
+    db.add(enrollment)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        raise ServiceError(CONSTRAINT_ERRORS.get(constraint, "course-not-found")) from exc
+    emit(db, "enrollment.created", courseId=course_id, enrolled=enrolled_count(db, course_id))
+    commit(db)
+    return enrollment
+
+
+def cancel_enrollment(db: Session, user: User, enrollment_id: int) -> None:
+    enrollment = db.get(Enrollment, enrollment_id)
+    if enrollment is None or not can_access_student(user, enrollment.student_id):
+        raise ServiceError("enrollment-not-found")
+    course_id = enrollment.course_id
+    db.delete(enrollment)
+    db.flush()
+    emit(db, "enrollment.deleted", courseId=course_id, enrolled=enrolled_count(db, course_id))
+    commit(db)
