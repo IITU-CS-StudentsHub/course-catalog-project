@@ -1,0 +1,12 @@
+target-version = "py313"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B", "I", "UP", "S608"]
+ignore = ["B008"]  # FastAPI dependencies use calls in default arguments
+
+[lint.isort]
+known-first-party = [
+  "auth", "config", "counter", "db", "graphql_api", "logs", "models", "problem",
+  "rate_limit", "routers", "schemas", "security", "services", "seed_data",
+]
