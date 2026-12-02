@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. A clean e-learning look: white surfaces, one strong blue,
+ * soft grey borders and a readable humanist sans-serif.
+ */
+@theme {
+  --font-sans: "Source Sans 3 Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-brand-50: #f0f6ff;
+  --color-brand-100: #dce9ff;
+  --color-brand-200: #b8d3ff;
+  --color-brand-500: #2a73e0;
+  --color-brand-600: #0056d2;
+  --color-brand-700: #00419e;
+  --color-brand-800: #002f75;
+  --color-brand-900: #001d4a;
+
+  --color-ink: #1f1f1f;
+  --color-ink-soft: #3d4350;
+  --color-muted: #5b6780;
+  --color-line: #dae1ed;
+  --color-surface: #f5f7f8;
+
+  --shadow-card: 0 1px 2px rgb(31 31 31 / 0.06), 0 2px 8px rgb(31 31 31 / 0.06);
+  --shadow-card-hover: 0 4px 12px rgb(31 31 31 / 0.12), 0 12px 32px rgb(31 31 31 / 0.08);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-white font-sans text-ink antialiased;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  ::selection {
+    @apply bg-brand-100 text-brand-900;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-brand-600);
+    outline-offset: 2px;
+  }
+}
+
+/* Reusable component classes (Tailwind v4 utilities, so they work with @apply and variants). */
+@utility container-page {
+  @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-[15px] font-semibold leading-tight whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+}
+
+@utility btn-primary {
+  @apply btn bg-brand-600 text-white hover:bg-brand-700;
+}
+
+@utility btn-outline {
+  @apply btn border border-brand-600 bg-white text-brand-600 hover:bg-brand-50;
+}
+
+@utility btn-ghost {
+  @apply btn text-brand-600 hover:bg-brand-50;
+}
+
+@utility btn-danger {
+  @apply btn border border-red-300 bg-white text-red-700 hover:bg-red-50;
+}
+
+@utility btn-lg {
+  @apply px-6 py-3 text-base;
+}
+
+@utility link {
+  @apply font-semibold text-brand-600 underline-offset-2 hover:text-brand-700 hover:underline;
+}
+
+@utility input {
+  @apply w-full rounded-md border border-[#8c95a8] bg-white px-3 py-2.5 text-ink placeholder:text-muted outline-none transition-shadow focus:border-brand-600 focus:ring-2 focus:ring-brand-200 aria-invalid:border-red-600 aria-invalid:ring-red-100;
+}
+
+@utility card {
+  @apply rounded-lg border border-line bg-white;
+}
+
+@utility chip {
+  @apply inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold;
+}
