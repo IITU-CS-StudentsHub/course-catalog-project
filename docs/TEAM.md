@@ -1,0 +1,35 @@
+# Team
+
+Replace the placeholders with names and GitHub handles before Stage 1 acceptance. A role is an area of responsibility, not a limit: every member must be able to explain any layer at the defense.
+
+| Role | Member | GitHub | Responsible for |
+|---|---|---|---|
+| Frontend | _TBD_ | @_tbd_ | Next.js pages, forms and states, session (cookie, `proxy.ts`, DAL), security headers, player and upload UI, live counters, AI page |
+| Backend | _TBD_ | @_tbd_ | REST and GraphQL, `services.py`, errors, video upload and delivery, WebSocket, API permissions |
+| Data & Security | _TBD_ | @_tbd_ | Schema and migrations, registration and sign-in, attempt limiting, permissions, lesson and embedding tables |
+| DevOps & AI | _TBD_ | @_tbd_ | Docker Compose, CI, `check_all.py`, deployment, OpenAI client and mock mode, search and RAG |
+
+## Requirements closed (fill in with pull request links)
+
+| Requirement | Owner | Pull request |
+|---|---|---|
+| FR-01 Catalog filters, sorting, pagination | Frontend + Backend | |
+| FR-02 Course page: like, enroll, cancel | Frontend | |
+| FR-03 Registration | Data & Security | |
+| FR-04 Sign-in, session expired, safe `next` | Frontend | |
+| API-01 Problem Details | Backend | |
+| API-02 List bounds, `X-Total-Count` | Backend | |
+| API-04 `services.py` shared by REST and GraphQL | Backend | |
+| SEC-01 Permissions per Table 5.1 | Data & Security | |
+| SEC-02 Argon2id, password 15–128 | Data & Security | |
+| SEC-03 Timing parity, 5 failures / 15 min | Data & Security | |
+| SEC-04 SQL injection | Backend | |
+| SEC-05 XSS | Frontend | |
+| SEC-06 CSP nonce and headers | Frontend | |
+| SEC-07 Cookies, Origin, safe `next` | Frontend | |
+| SEC-08 CORS | Backend | |
+| SEC-09 GraphQL limits | Backend | |
+| SEC-10 Secrets | DevOps & AI | |
+| SEC-12 Error masking and audit log | Data & Security | |
+| QA-01..04 `check_all.py` | DevOps & AI | |
+| DOC-01 README | DevOps & AI | |
