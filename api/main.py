@@ -6,10 +6,11 @@ from fastapi.middleware.cors import CORSMiddleware
 import auth
 import counter
 import problem
+import video_storage
 from config import settings
 from graphql_api import graphql_app
 from logs import setup_logging
-from routers import courses, people, system
+from routers import courses, lessons, people, system
 
 setup_logging()
 
@@ -22,6 +23,7 @@ app = FastAPI(
     openapi_url="/openapi.json" if docs_enabled else None,
 )
 problem.install(app)
+video_storage.remove_stale_uploads()
 counter.install(app)
 
 # SEC-08: an exact origin, no cookies, only the methods and headers the browser needs.
@@ -39,4 +41,5 @@ app.include_router(system.router)
 app.include_router(auth.router)
 app.include_router(people.router)
 app.include_router(courses.router)
+app.include_router(lessons.router)
 app.include_router(graphql_app, prefix="/graphql", include_in_schema=False)
