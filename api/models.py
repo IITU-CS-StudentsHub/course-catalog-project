@@ -88,3 +88,69 @@ class User(Base):
         BigInteger, ForeignKey("students.id", ondelete="SET NULL"), unique=True
     )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+VIDEO_TYPES = ("mp4", "webm")
+VIDEO_STATUSES = ("draft", "processing", "ready", "failed")
+
+
+class Lesson(Base):
+    """A video lesson (VID-01). Only `ready` lessons are visible to non-admins (R2)."""
+
+    __tablename__ = "lessons"
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position"),
+        CheckConstraint("char_length(title) BETWEEN 3 AND 120", name="title"),
+        CheckConstraint("char_length(description) <= 2000", name="description"),
+        CheckConstraint("duration_seconds BETWEEN 1 AND 21600", name="duration_seconds"),
+        CheckConstraint("video_type IS NULL OR video_type IN ('mp4', 'webm')", name="video_type"),
+        CheckConstraint("video_size IS NULL OR video_size > 0", name="video_size"),
+        CheckConstraint(
+            "(video_key IS NULL AND video_type IS NULL AND video_size IS NULL)"
+            " OR (video_key IS NOT NULL AND video_type IS NOT NULL AND video_size IS NOT NULL)",
+            name="video_fields",
+        ),
+        CheckConstraint(
+            "video_status IN ('draft', 'processing', 'ready', 'failed')", name="video_status"
+        ),
+        CheckConstraint("video_status <> 'ready' OR video_key IS NOT NULL", name="ready_has_video"),
+        Index(None, "course_id", "position", "id"),
+        UniqueConstraint("video_key"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"))
+    position: Mapped[int]
+    title: Mapped[str]
+    description: Mapped[str] = mapped_column(server_default=text("''"))
+    duration_seconds: Mapped[int]
+    is_preview: Mapped[bool] = mapped_column(server_default=text("false"))
+    video_key: Mapped[str | None]
+    video_type: Mapped[str | None]
+    video_size: Mapped[int | None] = mapped_column(BigInteger)
+    video_status: Mapped[str] = mapped_column(server_default=text("'draft'"))
+    video_codec: Mapped[str | None]
+    poster_key: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    @property
+    def has_video(self) -> bool:
+        return self.video_status == "ready"
+
+
+class LessonProgress(Base):
+    """Completion mark and the resume position of a student in a lesson (VID-05)."""
+
+    __tablename__ = "lesson_progress"
+    __table_args__ = (CheckConstraint("position_seconds >= 0", name="position_seconds"),)
+
+    student_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("students.id", ondelete="CASCADE"), primary_key=True
+    )
+    lesson_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("lessons.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(index=True)
+    position_seconds: Mapped[int] = mapped_column(server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
