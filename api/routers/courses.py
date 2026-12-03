@@ -16,10 +16,16 @@ router = APIRouter(tags=["courses"])
 SessionDep = Annotated[Session, Depends(get_db)]
 
 
-def _course_out(db: Session, course: Course) -> CourseOut:
+def _row_out(row) -> CourseOut:
+    course, enrolled, lessons_count, duration = row
     out = CourseOut.model_validate(course)
-    out.enrolled_count = services.enrolled_count(db, course.id)
+    out.enrolled_count, out.lessons_count, out.duration_seconds = enrolled, lessons_count, duration
     return out
+
+
+def _course_out(db: Session, course: Course) -> CourseOut:
+    row = db.execute(services.course_with_aggregates().where(Course.id == course.id)).one()
+    return _row_out(row)
 
 
 @router.get(
@@ -52,21 +58,16 @@ def list_courses(
     total = db.scalar(select(func.count()).select_from(Course).where(*filters)) or 0
     response.headers["X-Total-Count"] = str(total)
 
-    # Query 2: the page with aggregates as correlated subqueries (API-05: no N+1).
+    # Query 2: the page with enrolled / lessons / duration as correlated subqueries (API-05: no N+1).
     order = (Course.title, Course.id) if sort == "title" else (Course.likes.desc(), Course.id)
     stmt = (
-        select(Course, services.enrolled_count_subquery().label("enrolled_count"))
+        services.course_with_aggregates()
         .where(*filters)
         .order_by(*order)
         .limit(page_size)
         .offset((page - 1) * page_size)
     )
-    result = []
-    for course, enrolled in db.execute(stmt).all():
-        out = CourseOut.model_validate(course)
-        out.enrolled_count = enrolled
-        result.append(out)
-    return result
+    return [_row_out(row) for row in db.execute(stmt).all()]
 
 
 @router.get(
@@ -76,7 +77,10 @@ def list_courses(
     responses=errors(404),
 )
 def get_course(course_id: str, db: SessionDep):
-    return _course_out(db, services.get_course(db, course_id))
+    row = db.execute(services.course_with_aggregates().where(Course.id == course_id)).one_or_none()
+    if row is None:
+        raise services.ServiceError("course-not-found")
+    return _row_out(row)
 
 
 @router.post(
