@@ -1,6 +1,6 @@
 # Architecture
 
-> Living document. Stage 1 version: permissions, the foreign-object policy (ADR-1) and the sign-in limiter (ADR-2). Later stages add the ER diagram, video, WebSocket, embeddings and the remaining ADRs (see `docs/IMPLEMENTATION_PLAN.md` §8).
+> Living document. Stage 2 version: permissions, the foreign-object policy (ADR-1), the sign-in limiter (ADR-2) and video upload and storage (ADR-6). Later stages add WebSocket and embeddings and the remaining ADRs (see `docs/IMPLEMENTATION_PLAN.md` §8). The ER diagram is in `docs/PROPOSAL.md`.
 
 ## 1. Overview
 
@@ -36,6 +36,12 @@ Legend: **all** includes guests · **owner, admin**: a foreign object answers li
 | `POST /courses` | admin | 201 | 403, 409 `course-id-taken`, 422 |
 | `PUT /courses/{id}` | admin | 200 | 403, 404, 422 |
 | `DELETE /courses/{id}` | admin | 204 | 403, 404, 409 `course-has-enrollments` |
+| `GET /courses/{id}/lessons` | all (guest/student: lessons with video, public fields; admin: all lessons + `hasVideo`, `videoType`, `videoSize`, `videoStatus`) | 200 | 404 |
+| `POST /courses/{id}/lessons` | admin | 201 (draft, last position by default) | 403, 404, 422 |
+| `GET /lessons/{id}` | admin; enrolled; preview → signed-in | 200 | 403 `not-enrolled`, 404 `lesson-not-found` (also a draft for non-admins) |
+| `PUT /lessons/{id}` | admin | 200 | 403, 404, 422 |
+| `DELETE /lessons/{id}` | admin | 204 (file and progress removed) | 403, 404 |
+| `PUT /lessons/{id}/video` | admin | 200 | 401/403 before the body is read, 404, 413 `video-too-large`, 415 `unsupported-video-type` |
 | `POST /enrollments` | owner, admin | 201 | 404 `course-not-found` / `student-not-found` (missing **or someone else's** `studentId`), 409 `already-enrolled`, 422 |
 | `DELETE /enrollments/{id}` | owner, admin | 204 | 404 `enrollment-not-found` (missing or someone else's) |
 | `GET /enrollments` | admin | 200 | 403 |
@@ -55,6 +61,15 @@ Legend: **all** includes guests · **owner, admin**: a foreign object answers li
 | `likeCourse` | signed-in | `course-not-found` → `userErrors` |
 | `createStudent` | admin | `email-taken` → `userErrors` |
 | Limits | — | depth ≤ 5, aliases ≤ 10, `MaskErrors`, introspection off in production |
+
+Frontend Route Handlers:
+
+| Handler | Checks |
+|---|---|
+| `PUT /api/lessons/[id]/video` | no session → 401 (JSON, not a redirect); missing or foreign `Origin` → 403; streams the body to `PUT /lessons/{id}/video` with the server-side token |
+| `GET /api/health` | public liveness for the Docker healthcheck |
+
+**Modified rule (R2):** a lesson is visible to non-admins only when `video_status = 'ready'`. In stage 2 a successful upload makes it `ready` at once; the video processing feature (stage 5) adds `processing` and `failed` in between.
 
 ## 3. Known limitations
 
@@ -77,6 +92,22 @@ These are out of scope by the specification (§2): e-mail confirmation, password
 - **What a per-e-mail limit misses:** password spraying (one password tried against many e-mails), and targeted lockout: anyone can block a victim's sign-in for 15 minutes by failing 5 times. A real system adds a per-IP limit, exponential delays and CAPTCHA after repeated failures.
 - **What we rejected:** a `login_attempts` table for now, because it adds a write on every failed sign-in with no benefit for one process.
 
+### ADR-6: Video upload, storage and delivery
+
+- **What we chose:**
+  - The browser sends the raw file (`Content-Type: video/mp4`, not `multipart/form-data`) to the same-origin Route Handler `PUT /api/lessons/[id]/video`. It checks the session cookie and `Origin`, then forwards `request.body` as a stream (`duplex: "half"`) to FastAPI with `Authorization: Bearer`.
+  - FastAPI resolves the admin dependency before it touches `request.stream()`. It streams the body to `VIDEO_DIR/.upload-<uuid>` with a byte count against `MAX_VIDEO_MB`, checks the signature in the first bytes (`ftyp` at 4–7 for MP4, `1A 45 DF A3` for WebM), and renames the file atomically to `<uuid>.<ext>`.
+  - Only then is the row committed. The old file is deleted after the commit; on a failed commit the new file is deleted. Files live in the named volume `videos`, owned by the non-root user of the image. `VIDEO_DIR` is never served as static files.
+- **Why:**
+  - FastAPI parses `multipart/form-data` before it checks permissions (spec 5.3), so a guest could make the server accept a whole file before getting 401.
+  - Next.js copies a request body that passes through `proxy.ts` into memory and truncates it at 10 MB. Server Actions accept only 1 MB. A Route Handler excluded from the `proxy.ts` matcher avoids both limits; we checked a 60 MB stream end to end.
+  - The client controls `Content-Type` and the file name, so neither can be trusted (OWASP File Upload Cheat Sheet).
+- **With two API instances:** a file written by one instance is not on the other instance's disk, so a request can land on an instance without the file. The fix is shared storage (an NFS volume, or object storage with signed URLs) and a single place that cleans up orphans. Range delivery (stage 3) works unchanged with any of them.
+- **What we rejected:**
+  - `UploadFile` with multipart: the permission check would come too late.
+  - Uploading through a Server Action: 1 MB limit, and the whole file is held in memory.
+  - Calling the API from the browser with a token: the JWT would have to reach browser JavaScript, which section 4 of the spec forbids.
+
 ## 5. Security notes (Stage 1)
 
 | Requirement | Where |
@@ -91,6 +122,7 @@ These are out of scope by the specification (§2): e-mail confirmation, password
 | SEC-09 depth ≤ 5, aliases ≤ 10, limit 1..100, `MaskErrors`, introspection off in production | `api/graphql_api.py` |
 | SEC-10 no default `SECRET_KEY`, ≥ 32 characters; the example value is refused in production | `api/config.py` |
 | SEC-12 500/503 without traceback, SQL or addresses; audit log of 401/403/429 | `api/problem.py`, `api/logs.py` |
+| SEC-14 file upload: permission before the body, signature check, UUID name, streaming with a byte limit, atomic rename, no orphans | `api/routers/lessons.py`, `api/video_storage.py`, `web/app/api/lessons/[id]/video/route.ts` |
 
 Dependency audit, 2026-12-13: `pip-audit -r api/requirements.txt` and `npm audit --omit=dev` both report no vulnerabilities. Next.js was upgraded from 16.3.4 (the lab version) to 16.5.1 to fix a critical advisory.
 
