@@ -16,6 +16,7 @@ import re
 import secrets
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -26,6 +27,8 @@ FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", WEB_URL)
 ADMIN_EMAIL = os.environ.get("CHECK_ADMIN_EMAIL", "admin@example.com")
 ADMIN_PASSWORD = os.environ.get("CHECK_ADMIN_PASSWORD", "admin-demo-password")
 PROBLEM_BASE = "https://example.com/problems/"
+MAX_VIDEO_MB = int(os.environ.get("MAX_VIDEO_MB", "50"))
+SEED_DIR = Path(__file__).resolve().parent / "api" / "seed"
 EVIL_ORIGIN = "https://evil.example"
 
 RUN = secrets.token_hex(4)
@@ -39,6 +42,7 @@ PUBLIC = {
     ("GET", "/courses"),
     ("GET", "/courses/{course_id}"),
     ("GET", "/stats/courses"),
+    ("GET", "/courses/{course_id}/lessons"),
 }
 
 api = httpx.Client(base_url=API_URL, timeout=20)
@@ -456,6 +460,127 @@ def check_graphql(admin: str, users: dict) -> None:
             api.delete(f"/enrollments/{item['id']}", headers=bearer(alice))
 
 
+def sample(kind: str) -> bytes:
+    """A real short clip from api/seed; if missing, the minimal signature the API accepts (QA-04)."""
+    path = SEED_DIR / f"sample.{kind}"
+    if path.is_file():
+        return path.read_bytes()
+    head = b"\x00\x00\x00\x20ftypisom" if kind == "mp4" else b"\x1a\x45\xdf\xa3"
+    return head + b"\x00" * 2048
+
+
+def chunks(total: int, first: bytes):
+    """Streams `total` bytes without building them in memory (a chunked upload)."""
+    yield first
+    sent = len(first)
+    block = b"\x00" * (256 * 1024)
+    while sent < total:
+        piece = block[: min(len(block), total - sent)]
+        sent += len(piece)
+        yield piece
+
+
+def check_seed() -> None:
+    section("Demo data (FR-08)")
+    courses = api.get("/courses", params={"page_size": 100}).json()
+    with_lessons = [c for c in courses if c["lessonsCount"] >= 3]
+    check("at least 12 courses in the catalog", len(courses) >= 12, len(courses))
+    check("at least 3 courses with 3+ lessons, at least 9 lessons with video",
+          len(with_lessons) >= 3 and sum(c["lessonsCount"] for c in courses) >= 9,
+          f"{len(with_lessons)} courses, {sum(c['lessonsCount'] for c in courses)} lessons")
+    if with_lessons:
+        lessons = api.get(f"/courses/{with_lessons[0]['id']}/lessons").json()
+        check("each seeded course has a preview lesson", any(lesson["isPreview"] for lesson in lessons), len(lessons))
+
+
+def check_lessons_and_video(admin: str, users: dict) -> None:
+    section("Lessons and video upload (VID-01..03, VID-06, SEC-14)")
+    alice, bob = users["alice"], users["bob"]
+    course = new_course(admin, "video").json()["id"]
+
+    res = api.post(f"/courses/{course}/lessons", json={"title": "Nope", "durationSeconds": 60}, headers=bearer(alice))
+    check("student POST /courses/{id}/lessons → 403", is_problem(res, 403), fact(res))
+    res = api.post(f"/courses/{course}/lessons", json={"title": "Bad", "durationSeconds": 0}, headers=bearer(admin))
+    check("durationSeconds = 0 → 422", is_problem(res, 422), fact(res))
+    res = api.post(f"/courses/missing-{RUN}/lessons", json={"title": "Lost", "durationSeconds": 5}, headers=bearer(admin))
+    check("a lesson for a missing course → 404", is_problem(res, 404, "course-not-found"), fact(res))
+    res = api.post(f"/courses/{course}/lessons", json={"title": "Lesson one", "durationSeconds": 90}, headers=bearer(admin))
+    check("admin creates a draft lesson → 201, last position", res.status_code == 201 and res.json().get("position") == 1, fact(res))
+    lesson = res.json().get("id", 0)
+    preview = api.post(f"/courses/{course}/lessons", json={"title": "Preview lesson", "durationSeconds": 30, "isPreview": True},
+                       headers=bearer(admin)).json().get("id", 0)
+
+    res = api.get(f"/courses/{course}/lessons")
+    check("a draft is not in the guest's lesson list", res.status_code == 200 and res.json() == [], res.json())
+    res = api.get(f"/courses/{course}/lessons", headers=bearer(admin))
+    check("admin sees drafts with videoStatus", [x.get("videoStatus") for x in res.json()] == ["draft", "draft"], fact(res))
+    res = api.get(f"/lessons/{lesson}", headers=bearer(alice))
+    check("a draft does not exist for a student → 404", is_problem(res, 404, "lesson-not-found"), fact(res))
+
+    body = sample("mp4")
+    res = api.put(f"/lessons/{lesson}/video", content=body)
+    check("upload without a token → 401", is_problem(res, 401), fact(res))
+    res = api.put(f"/lessons/{lesson}/video", content=body, headers=bearer(alice))
+    check("upload by a student → 403", is_problem(res, 403), fact(res))
+    res = api.put(f"/lessons/{10**12}/video", content=body, headers=bearer(admin))
+    check("upload to a missing lesson → 404", is_problem(res, 404, "lesson-not-found"), fact(res))
+    res = api.put(f"/lessons/{lesson}/video", content=b"<html><script>alert(1)</script></html>" * 10,
+                  headers={**bearer(admin), "Content-Type": "video/mp4"})
+    check("HTML disguised as MP4 → 415 unsupported-video-type", is_problem(res, 415, "unsupported-video-type"), fact(res))
+    too_big = MAX_VIDEO_MB * 1024 * 1024 + 1024 * 1024
+    res = api.put(f"/lessons/{lesson}/video", content=chunks(too_big, sample("mp4")[:16]), headers=bearer(admin))
+    check(f"a streamed file over MAX_VIDEO_MB ({MAX_VIDEO_MB} MB) → 413 video-too-large",
+          is_problem(res, 413, "video-too-large"), fact(res))
+    res = api.put(f"/lessons/{lesson}/video", content=body,
+                  headers={**bearer(admin), "Content-Disposition": 'attachment; filename="../../x.mp4"'})
+    text = res.text
+    check("a valid MP4 with a hostile file name → 200, no name, key or path in the response",
+          res.status_code == 200 and res.json().get("hasVideo") and "x.mp4" not in text and "/data" not in text
+          and "videoKey" not in text and "video_key" not in text, fact(res))
+    res = api.put(f"/lessons/{lesson}/video", content=sample("webm"), headers=bearer(admin))
+    check("a WebM upload replaces the video → 200 videoType webm",
+          res.status_code == 200 and res.json().get("videoType") == "webm", fact(res))
+    api.put(f"/lessons/{preview}/video", content=body, headers=bearer(admin))
+
+    res = api.get(f"/courses/{course}/lessons")
+    public = res.json()
+    check("the lesson list for guests has public fields only",
+          len(public) == 2 and set(public[0]) == {"id", "position", "title", "durationSeconds", "isPreview"}, sorted(public[0]) if public else public)
+    info = api.get(f"/courses/{course}").json()
+    check("the course shows lessonsCount and durationSeconds of ready lessons",
+          info.get("lessonsCount") == 2 and info.get("durationSeconds") == 120, f"{info.get('lessonsCount')}, {info.get('durationSeconds')}")
+    res = api.get(f"/lessons/{lesson}")
+    check("guest GET /lessons/{id} → 401", is_problem(res, 401), fact(res))
+    res = api.get(f"/lessons/{lesson}", headers=bearer(bob))
+    check("a student without enrollment → 403 not-enrolled", is_problem(res, 403, "not-enrolled"), fact(res))
+    res = api.get(f"/lessons/{preview}", headers=bearer(bob))
+    check("a preview lesson is open to any signed-in user → 200", res.status_code == 200, fact(res))
+    enrolled = api.post("/enrollments", json={"courseId": course}, headers=bearer(bob)).json().get("id")
+    res = api.get(f"/lessons/{lesson}", headers=bearer(bob))
+    check("an enrolled student opens the lesson → 200", res.status_code == 200 and res.json().get("hasVideo"), fact(res))
+    api.delete(f"/enrollments/{enrolled}", headers=bearer(bob))
+
+    res = api.put(f"/lessons/{lesson}", json={"title": "Lesson one renamed", "durationSeconds": 95, "position": 3},
+                  headers=bearer(admin))
+    check("PUT /lessons/{id} changes title, duration and position", res.status_code == 200 and res.json().get("position") == 3, fact(res))
+    res = api.put(f"/lessons/{lesson}", json={"title": "x", "durationSeconds": 95}, headers=bearer(admin))
+    check("PUT /lessons/{id} with a 1-character title → 422", is_problem(res, 422), fact(res))
+    res = api.delete(f"/lessons/{lesson}", headers=bearer(admin))
+    check("DELETE /lessons/{id} → 204", res.status_code == 204, res.status_code)
+    res = api.get(f"/lessons/{lesson}", headers=bearer(admin))
+    check("after deletion GET /lessons/{id} → 404", is_problem(res, 404, "lesson-not-found"), fact(res))
+
+    section("Upload Route Handler on the frontend (VID-06, SEC-07)")
+    res = web.put(f"/api/lessons/{preview}/video", content=body)
+    check("PUT /api/lessons/{id}/video without a session → 401 (not a redirect)", res.status_code == 401, res.status_code)
+    res = web.put(f"/api/lessons/{preview}/video", content=body, headers={"Origin": EVIL_ORIGIN, "Cookie": f"session={admin}"})
+    check("the same with Origin: https://evil.example → 403", res.status_code == 403, res.status_code)
+    res = web.put(f"/api/lessons/{preview}/video", content=body, headers={"Cookie": f"session={admin}"})
+    check("the same without Origin → 403", res.status_code == 403, res.status_code)
+    res = web.put(f"/api/lessons/{preview}/video", content=body, headers={"Origin": FRONTEND_ORIGIN, "Cookie": f"session={admin}"})
+    check("the same-origin admin upload streams through to the API → 200", res.status_code == 200, res.status_code)
+
+
 def cleanup(admin: str) -> None:
     enrollments = api.get("/enrollments", headers=bearer(admin)).json()
     for course in list(cleanup_courses):
@@ -485,6 +610,8 @@ def main() -> int:
         check_course_admin(admin)
         check_xss_and_next(admin)
         check_graphql(admin, users)
+        check_seed()
+        check_lessons_and_video(admin, users)
     finally:
         cleanup(admin)
 
