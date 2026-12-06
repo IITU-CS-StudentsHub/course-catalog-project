@@ -28,6 +28,12 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "video-not-found": (404, "Video not found"),
     "not-enrolled": (403, "Enrollment required"),
     "student-profile-required": (403, "Student profile required"),
+    "already-favorited": (409, "Course is already a favorite"),
+    "favorite-not-found": (404, "Favorite not found"),
+    "tag-exists": (409, "Tag already exists"),
+    "tag-not-found": (404, "Tag not found"),
+    "already-reviewed": (409, "Course is already reviewed"),
+    "review-not-found": (404, "Review not found"),
 }
 
 # Default problem type for a bare HTTP status.

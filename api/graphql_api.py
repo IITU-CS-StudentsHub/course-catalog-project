@@ -7,7 +7,7 @@ from typing import Annotated
 import strawberry
 from fastapi import Depends
 from graphql import GraphQLError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 from strawberry.dataloader import DataLoader
 from strawberry.extensions import (
@@ -24,7 +24,7 @@ import services
 from auth import get_optional_user
 from config import settings
 from db import get_db
-from models import Course, Enrollment, Student, User
+from models import Course, Enrollment, Lesson, LessonProgress, Student, User
 
 
 def check_limit(limit: int) -> int:
@@ -80,6 +80,40 @@ def enrolled_count_loader(db: Session) -> DataLoader:
     return DataLoader(load_fn=load)
 
 
+def ready_lessons_loader(db: Session) -> DataLoader:
+    async def load(keys: list[str]) -> list[list[Lesson]]:
+        rows = db.scalars(
+            select(Lesson)
+            .where(Lesson.course_id.in_(keys), Lesson.video_status == "ready")
+            .order_by(Lesson.position, Lesson.id)
+        )
+        groups = defaultdict(list)
+        for lesson in rows:
+            groups[lesson.course_id].append(lesson)
+        return [groups[key] for key in keys]
+
+    return DataLoader(load_fn=load)
+
+
+def progress_loader(db: Session) -> DataLoader:
+    async def load(keys: list[tuple[int, str]]) -> list[list[LessonProgress]]:
+        rows = db.execute(
+            select(LessonProgress, Lesson.course_id)
+            .join(Lesson, Lesson.id == LessonProgress.lesson_id)
+            .where(
+                tuple_(LessonProgress.student_id, Lesson.course_id).in_(keys),
+                Lesson.video_status == "ready",
+            )
+            .order_by(LessonProgress.updated_at.desc(), LessonProgress.lesson_id)
+        )
+        groups = defaultdict(list)
+        for mark, course_id in rows:
+            groups[mark.student_id, course_id].append(mark)
+        return [groups[key] for key in keys]
+
+    return DataLoader(load_fn=load)
+
+
 class Context(BaseContext):
     """Per request: the session, the user and the loaders live for one request."""
 
@@ -92,6 +126,8 @@ class Context(BaseContext):
         self.enrollments_of_course = batch_loader(db, Enrollment.course_id, many=True)
         self.enrollments_of_student = batch_loader(db, Enrollment.student_id, many=True)
         self.enrolled_count = enrolled_count_loader(db)
+        self.ready_lessons = ready_lessons_loader(db)
+        self.progress = progress_loader(db)
 
 
 def get_context(
@@ -126,6 +162,15 @@ class IsSelfOrAdmin(BasePermission):
         return user is not None and services.can_access_student(user, int(source.id))
 
 
+@strawberry.type(name="Lesson")
+class LessonType:
+    id: strawberry.ID
+    position: int
+    title: str
+    duration_seconds: int
+    is_preview: bool
+
+
 @strawberry.type(name="Course")
 class CourseType:
     id: strawberry.ID
@@ -139,6 +184,19 @@ class CourseType:
     @strawberry.field
     async def enrolled_count(self, info: Info) -> int:
         return await info.context.enrolled_count.load(self.id)
+
+    @strawberry.field
+    async def lessons(self, info: Info) -> list[LessonType]:
+        return await info.context.ready_lessons.load(self.id)
+
+    @strawberry.field
+    async def lessons_count(self, info: Info) -> int:
+        return len(await info.context.ready_lessons.load(self.id))
+
+    @strawberry.field
+    async def duration_seconds(self, info: Info) -> int:
+        lessons = await info.context.ready_lessons.load(self.id)
+        return sum(lesson.duration_seconds for lesson in lessons)
 
     @strawberry.field(permission_classes=[IsAdmin])
     async def enrollments(self, info: Info) -> list["EnrollmentType"]:
@@ -156,6 +214,16 @@ class StudentType:
         return await info.context.enrollments_of_student.load(int(self.id))
 
 
+@strawberry.type
+class EnrollmentProgress:
+    completed_lessons: int
+    total_lessons: int
+    percent: int
+    next_lesson_id: strawberry.ID | None
+    resume_lesson_id: strawberry.ID | None
+    resume_position_seconds: int
+
+
 @strawberry.type(name="Enrollment")
 class EnrollmentType:
     id: strawberry.ID
@@ -170,6 +238,27 @@ class EnrollmentType:
     @strawberry.field
     async def student(self, info: Info) -> StudentType | None:
         return await info.context.student.load(self.student_id)
+
+    @strawberry.field
+    async def progress(self, info: Info) -> EnrollmentProgress:
+        user = info.context.user
+        if user is None or not services.can_access_student(user, self.student_id):
+            raise GraphQLError("Not allowed to read this progress", extensions={"code": "FORBIDDEN"})
+        lessons = await info.context.ready_lessons.load(self.course_id)
+        marks = await info.context.progress.load((self.student_id, self.course_id))
+        progress = services.summarize_progress(
+            [lesson.id for lesson in lessons],
+            {mark.lesson_id for mark in marks if mark.completed_at is not None},
+        )
+        resume = next((mark for mark in marks if mark.completed_at is None and mark.position_seconds > 0), None)
+        return EnrollmentProgress(
+            completed_lessons=progress.completed_lessons,
+            total_lessons=progress.total_lessons,
+            percent=progress.percent,
+            next_lesson_id=strawberry.ID(str(progress.next_lesson_id)) if progress.next_lesson_id is not None else None,
+            resume_lesson_id=strawberry.ID(str(resume.lesson_id)) if resume else None,
+            resume_position_seconds=resume.position_seconds if resume else 0,
+        )
 
 
 @strawberry.type(name="User")

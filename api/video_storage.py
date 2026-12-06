@@ -13,6 +13,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import BinaryIO
 
 from config import settings
 
@@ -29,6 +30,36 @@ class VideoTooLarge(Exception):
 
 class UnsupportedVideo(Exception):
     pass
+
+
+def byte_range(header: str, size: int) -> tuple[int, int]:
+    """Parse a single inclusive byte range. Invalid or unsatisfiable ranges raise ValueError."""
+    match = re.fullmatch(r"bytes=([0-9]*)-([0-9]*)", header.strip(), flags=re.IGNORECASE)
+    if not match or size == 0:
+        raise ValueError("Invalid byte range")
+    first, last = match.groups()
+    if not first:
+        suffix = int(last)
+        if suffix == 0:
+            raise ValueError("Empty suffix")
+        return max(0, size - suffix), size - 1
+    start = int(first)
+    end = min(int(last), size - 1) if last else size - 1
+    if start > end:
+        raise ValueError("Unsatisfiable byte range")
+    return start, end
+
+
+def read_bytes(file: BinaryIO, start: int, length: int):
+    with file:
+        file.seek(start)
+        remaining = length
+        while remaining:
+            chunk = file.read(min(256 * 1024, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
 
 
 def max_bytes() -> int:
@@ -108,6 +139,8 @@ async def receive(stream: AsyncIterator[bytes], limit: int) -> tuple[str, str, i
 
 
 def remove_stale_uploads() -> None:
-    """Partial uploads left by a crash are removed at startup."""
-    for leftover in video_dir().glob(".upload-*"):
-        leftover.unlink(missing_ok=True)
+    """Remove temporary uploads and poster frames left by a crash."""
+    directory = video_dir()
+    for pattern in (".upload-*", ".poster-*.jpg"):
+        for leftover in directory.glob(pattern):
+            leftover.unlink(missing_ok=True)

@@ -8,18 +8,21 @@ from sqlalchemy.orm import Session
 
 import services
 from auth import AdminUser, CurrentUser
+from course_index import refresh_best_effort
 from db import get_db
-from models import Course
-from schemas import CourseCreate, CourseOut, CourseUpdate, Level, SortOrder, errors
+from models import Course, CourseTag, Tag
+from schemas import CourseCreate, CourseOut, CourseProgressOut, CourseUpdate, Level, SortOrder, TagSlug, errors
 
 router = APIRouter(tags=["courses"])
 SessionDep = Annotated[Session, Depends(get_db)]
 
 
 def _row_out(row) -> CourseOut:
-    course, enrolled, lessons_count, duration = row
+    course, enrolled, lessons_count, duration, rating, reviews_count = row
     out = CourseOut.model_validate(course)
     out.enrolled_count, out.lessons_count, out.duration_seconds = enrolled, lessons_count, duration
+    out.average_rating = float(rating) if rating is not None else None
+    out.reviews_count = reviews_count
     return out
 
 
@@ -40,6 +43,7 @@ def list_courses(
     is_elective: bool | None = None,
     level: Level | None = None,
     q: Annotated[str | None, Query(min_length=2, max_length=100, description="Words in the title or description")] = None,
+    tag: TagSlug | None = None,
     sort: SortOrder = "popular",
     page: Annotated[int, Query(ge=1, le=100_000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -53,6 +57,12 @@ def list_courses(
         # A bound parameter (SEC-04); LIKE wildcards typed by the user are escaped.
         pattern = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         filters.append(Course.title.ilike(pattern, escape="\\") | Course.description.ilike(pattern, escape="\\"))
+
+    if tag is not None:
+        filters.append(
+            select(CourseTag.course_id).join(Tag, Tag.id == CourseTag.tag_id)
+            .where(CourseTag.course_id == Course.id, Tag.slug == tag).exists()
+        )
 
     # Query 1: the total for X-Total-Count (API-02).
     total = db.scalar(select(func.count()).select_from(Course).where(*filters)) or 0
@@ -83,6 +93,16 @@ def get_course(course_id: str, db: SessionDep):
     return _row_out(row)
 
 
+@router.get(
+    "/courses/{course_id}/progress",
+    response_model=CourseProgressOut,
+    summary="Get the signed-in user's completion progress for the course",
+    responses=errors(401, 404),
+)
+def get_progress(course_id: str, db: SessionDep, user: CurrentUser):
+    return services.course_progress(db, user, course_id)
+
+
 @router.post(
     "/courses/{course_id}/like",
     response_model=CourseOut,
@@ -102,6 +122,7 @@ def like_course(course_id: str, db: SessionDep, _: CurrentUser):
 )
 def create_course(data: CourseCreate, db: SessionDep, _: AdminUser):
     course = services.create_course(db, data.model_dump())
+    refresh_best_effort(data.id)
     return _course_out(db, course)
 
 
@@ -113,6 +134,7 @@ def create_course(data: CourseCreate, db: SessionDep, _: AdminUser):
 )
 def update_course(course_id: str, data: CourseUpdate, db: SessionDep, _: AdminUser):
     course = services.update_course(db, course_id, data.model_dump())
+    refresh_best_effort(course_id)
     return _course_out(db, course)
 
 
