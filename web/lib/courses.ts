@@ -1,7 +1,16 @@
 import "server-only";
-import { ApiError, apiFetch, readProblem } from "@/lib/api";
+import { ApiError, apiFetch, apiJson, readProblem } from "@/lib/api";
 import { apiQueryString } from "@/lib/catalog";
-import type { CatalogQuery, Course } from "@/lib/types";
+import type { CatalogQuery, Course, FavoriteCourse } from "@/lib/types";
+
+export function lessonPath(courseId: string, lessonId: number | string, seconds?: number): string {
+  const path = `/courses/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(lessonId)}`;
+  return seconds && seconds > 0 ? `${path}?t=${seconds}` : path;
+}
+
+export function getFavorites(token: string): Promise<FavoriteCourse[]> {
+  return apiJson<FavoriteCourse[]>("/favorites", { token });
+}
 
 export async function getCoursePage(q: CatalogQuery): Promise<{ courses: Course[]; total: number }> {
   const res = await apiFetch(`/courses?${apiQueryString(q)}`);

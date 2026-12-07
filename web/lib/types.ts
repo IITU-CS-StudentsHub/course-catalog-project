@@ -12,7 +12,17 @@ export type Course = {
   enrolledCount: number;
   lessonsCount: number;
   durationSeconds: number;
+  averageRating: number | null;
+  reviewsCount: number;
+  tags: CourseTag[];
 };
+
+export type CourseTag = { slug: string; name: string };
+export type PopularTag = CourseTag & { coursesCount: number };
+export type FavoriteCourse = { courseId: string; title: string; createdAt: string };
+export type Review = { id: number; rating: number; comment: string; createdAt: string };
+export type OwnReview = Review & { isHidden: boolean };
+export type AdminReview = OwnReview & { courseId: string; courseTitle: string };
 
 export type LessonPublic = {
   id: number;
@@ -20,15 +30,31 @@ export type LessonPublic = {
   title: string;
   durationSeconds: number;
   isPreview: boolean;
+  hasPoster: boolean;
 };
 
-export type LessonAdmin = LessonPublic & {
+export type CourseMatch = { courseId: string; title: string; score: number };
+export type CertificateRecord = { code: string; courseId: string | null; studentName: string; courseTitle: string; issuedAt: string };
+export type AdminCertificate = CertificateRecord & { revokedAt: string | null };
+
+export type LessonDetail = LessonPublic & {
   courseId: string;
   description: string;
   hasVideo: boolean;
   videoType: "mp4" | "webm" | null;
+};
+
+export type LessonAdmin = LessonDetail & {
   videoSize: number | null;
   videoStatus: "draft" | "processing" | "ready" | "failed";
+};
+
+export type CourseProgress = {
+  completedLessonIds: number[];
+  completedLessons: number;
+  totalLessons: number;
+  percent: number;
+  nextLessonId: number | null;
 };
 
 export type CurrentUser = {
@@ -64,6 +90,7 @@ export type ActionResult<T = undefined> =
 
 export type CatalogQuery = {
   q?: string;
+  tag?: string;
   isElective?: boolean;
   level?: Level;
   sort: SortOrder;

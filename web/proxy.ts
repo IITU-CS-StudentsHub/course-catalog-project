@@ -53,7 +53,8 @@ export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
   if (
-    PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) &&
+    (PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
+      /^\/courses\/[^/]+\/lessons\/[^/]+$/.test(pathname)) &&
     !request.cookies.has("session")
   ) {
     const login = new URL("/login", request.url);
