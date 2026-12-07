@@ -1,20 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Award, BarChart3, Clock, Eye, Heart, Lock, MonitorPlay, PlayCircle, Shapes, Users } from "lucide-react";
+import { Award, BarChart3, CheckCircle2, Clock, Eye, Lock, MonitorPlay, PlayCircle, Shapes } from "lucide-react";
 import CourseActions from "@/components/CourseActions";
-import CourseCard, { levelLabel } from "@/components/CourseCard";
+import { levelLabel } from "@/components/CourseCard";
+import CourseReviews from "@/components/CourseReviews";
+import CertificateButton from "@/components/CertificateButton";
+import Image from "next/image";
 import CourseThumb from "@/components/CourseThumb";
 import { LogoMark } from "@/components/Logo";
-import { apiJson } from "@/lib/api";
+import FavoriteButton from "@/components/FavoriteButton";
+import ProgressBar from "@/components/ProgressBar";
+import { apiFetch, apiJson, ApiError, readProblem } from "@/lib/api";
 import { clock, humanDuration, plural } from "@/lib/format";
-import { getCourse, getCoursePage } from "@/lib/courses";
+import { getCourse, getFavorites, lessonPath } from "@/lib/courses";
 import { getSession } from "@/lib/dal";
-import type { EnrollmentDetail, LessonPublic } from "@/lib/types";
+import type { CourseMatch, CourseProgress, EnrollmentDetail, LessonPublic, OwnReview, Review } from "@/lib/types";
 
 type Params = Promise<{ id: string }>;
-
-const learners = (n: number) => `${n} ${n === 1 ? "learner" : "learners"}`;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const course = await getCourse((await params).id).catch(() => undefined);
@@ -25,27 +28,41 @@ export default async function CoursePage({ params }: { params: Params }) {
   const { id } = await params;
   const course = await getCourse(id);
   if (!course) notFound();
+  const coursePath = `/courses/${encodeURIComponent(course.id)}`;
 
   const session = await getSession();
   const user = session.status === "ok" ? session.user : null;
   let enrollmentId: number | null = null;
+  let progress: CourseProgress | null = null;
+  let ownReview: OwnReview | null = null;
   if (session.status === "ok" && session.user.studentId !== null) {
     const mine = await apiJson<EnrollmentDetail[]>(`/students/${session.user.studentId}/enrollments`, {
       token: session.token,
     });
     enrollmentId = mine.find((e) => e.courseId === course.id)?.id ?? null;
+    if (enrollmentId !== null) {
+      const options = { token: session.token };
+      const [currentProgress, review] = await Promise.all([
+        apiJson<CourseProgress>(`${coursePath}/progress`, options),
+        apiFetch(`${coursePath}/reviews/me`, options),
+      ]);
+      progress = currentProgress;
+      if (review.ok) ownReview = (await review.json()) as OwnReview;
+      else if (![403, 404].includes(review.status)) throw new ApiError(review.status, await readProblem(review));
+    }
   }
-  // The public list: only lessons with a video, only public fields (Table 5.1).
-  const lessons = await apiJson<LessonPublic[]>(`/courses/${encodeURIComponent(course.id)}/lessons`);
-  const related = (await getCoursePage({ sort: "popular", page: 1, pageSize: 5, level: course.level })).courses
-    .filter((c) => c.id !== course.id)
-    .slice(0, 4);
+  const [lessons, reviews, favorites, related] = await Promise.all([
+    apiJson<LessonPublic[]>(`${coursePath}/lessons`),
+    apiJson<Review[]>(`${coursePath}/reviews`),
+    session.status === "ok" && session.user.role === "student" ? getFavorites(session.token) : null,
+    apiJson<CourseMatch[]>(`${coursePath}/similar`),
+  ]);
+  const favoriteIds = favorites ? new Set(favorites.map((favorite) => favorite.courseId)) : null;
 
   const facts = [
     { icon: BarChart3, title: `${levelLabel(course.level)} level`, text: course.level === "beginner" ? "No prior experience required" : "Some experience recommended" },
     { icon: Award, title: `${course.credits} credits`, text: "Counts toward your program" },
     { icon: Shapes, title: course.isElective ? "Elective" : "Required course", text: course.isElective ? "Choose it freely" : "Part of the core curriculum" },
-    { icon: Heart, title: `${course.likes} likes`, text: `${learners(course.enrolledCount)} enrolled` },
   ];
 
   return (
@@ -75,6 +92,7 @@ export default async function CoursePage({ params }: { params: Params }) {
             {/* User text is rendered as text, never as HTML (SEC-05). */}
             <p className="max-w-2xl text-lg text-ink-soft">{course.description}</p>
             <CourseActions
+              key={`${course.id}:${user?.id ?? "guest"}`}
               courseId={course.id}
               initialLikes={course.likes}
               initialEnrolled={course.enrolledCount}
@@ -82,6 +100,7 @@ export default async function CoursePage({ params }: { params: Params }) {
               canEnroll={user === null || user.studentId !== null}
               initialEnrollmentId={enrollmentId}
             />
+            {favoriteIds && <FavoriteButton courseId={course.id} saved={favoriteIds.has(course.id)} />}
           </div>
           <CourseThumb id={course.id} size="lg" className="hidden aspect-[4/3] w-full self-center rounded-xl shadow-[var(--shadow-card-hover)] lg:block" />
         </div>
@@ -89,7 +108,7 @@ export default async function CoursePage({ params }: { params: Params }) {
 
       {/* Key facts, overlapping the banner */}
       <div className="container-page -mt-12">
-        <ul className="card grid divide-y divide-line shadow-[var(--shadow-card-hover)] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+        <ul className="card grid divide-y divide-line shadow-[var(--shadow-card-hover)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           {facts.map(({ icon: Icon, title, text }) => (
             <li key={title} className="flex items-start gap-3 p-5">
               <Icon className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" aria-hidden />
@@ -109,6 +128,15 @@ export default async function CoursePage({ params }: { params: Params }) {
               About this course
             </h2>
             <p className="mt-3 whitespace-pre-line text-ink-soft">{course.description}</p>
+            {course.tags.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {course.tags.map((tag) => (
+                  <Link key={tag.slug} href={`/courses?tag=${encodeURIComponent(tag.slug)}`} className="chip bg-brand-50 text-brand-700">
+                    {tag.name}
+                  </Link>
+                ))}
+              </div>
+            )}
           </section>
 
           <section aria-labelledby="lessons-title">
@@ -128,16 +156,32 @@ export default async function CoursePage({ params }: { params: Params }) {
                 <p className="mt-1 text-ink-soft">
                   {plural(lessons.length, "lesson")} · {humanDuration(course.durationSeconds)} of video
                 </p>
+                {progress && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="w-full max-w-sm"><ProgressBar {...progress} /></div>
+                    {progress.nextLessonId !== null && (
+                      <Link href={lessonPath(course.id, progress.nextLessonId)} className="btn-primary">
+                        {progress.completedLessons ? "Continue" : "Start course"}
+                      </Link>
+                    )}
+                    {progress.percent === 100 && <CertificateButton courseId={course.id} />}
+                  </div>
+                )}
                 <ol className="mt-4 divide-y divide-line rounded-lg border border-line">
                   {lessons.map((lesson) => {
-                    const open = lesson.isPreview || enrollmentId !== null;
+                    const open = lesson.isPreview || enrollmentId !== null || user?.role === "admin";
+                    const completed = progress?.completedLessonIds.includes(lesson.id);
                     return (
                       <li key={lesson.id} className="flex items-center gap-4 px-4 py-3.5">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-700">
                           {lesson.position}
                         </span>
+                        {lesson.hasPoster && <Image src={`/api/lessons/${lesson.id}/poster`} alt="" width={64} height={36}
+                          unoptimized className="h-9 w-16 shrink-0 rounded object-cover" />}
                         <div className="min-w-0 flex-1">
-                          <p className="font-semibold">{lesson.title}</p>
+                          <Link href={lessonPath(course.id, lesson.id)} className="link font-semibold" prefetch={false}>
+                            {lesson.title}
+                          </Link>
                           {lesson.isPreview && (
                             <span className="chip mt-0.5 gap-1 bg-brand-50 text-brand-700">
                               <Eye className="h-3.5 w-3.5" aria-hidden /> Free preview
@@ -145,7 +189,9 @@ export default async function CoursePage({ params }: { params: Params }) {
                           )}
                         </div>
                         <span className="text-sm tabular-nums text-ink-soft">{clock(lesson.durationSeconds)}</span>
-                        {open ? (
+                        {completed ? (
+                          <CheckCircle2 className="h-5 w-5 text-emerald-700" aria-label="Completed" />
+                        ) : open ? (
                           <PlayCircle className="h-5 w-5 text-brand-600" aria-label="Available" />
                         ) : (
                           <Lock className="h-5 w-5 text-muted" aria-label="Enroll to unlock" />
@@ -157,6 +203,7 @@ export default async function CoursePage({ params }: { params: Params }) {
               </>
             )}
           </section>
+          <CourseReviews courseId={course.id} reviews={reviews} ownReview={ownReview} canReview={enrollmentId !== null} />
         </div>
 
         <aside className="flex flex-col gap-4" aria-label="Course details">
@@ -171,9 +218,6 @@ export default async function CoursePage({ params }: { params: Params }) {
                 <Clock className="h-4 w-4 text-brand-600" aria-hidden /> Learn at your own pace
               </li>
               <li className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-brand-600" aria-hidden /> {learners(course.enrolledCount)} already here
-              </li>
-              <li className="flex items-center gap-2">
                 <Award className="h-4 w-4 text-brand-600" aria-hidden /> {course.credits} academic credits
               </li>
             </ul>
@@ -181,18 +225,18 @@ export default async function CoursePage({ params }: { params: Params }) {
         </aside>
       </div>
 
-      {related.length > 0 && (
-        <section className="container-page" aria-labelledby="related-title">
-          <h2 id="related-title" className="text-2xl font-bold">
-            More {levelLabel(course.level).toLowerCase()} courses
-          </h2>
-          <ul className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {related.map((c) => (
-              <CourseCard key={c.id} course={c} />
+      <section className="container-page pb-10" aria-labelledby="related-title">
+        <h2 id="related-title" className="text-2xl font-bold">Similar courses</h2>
+        {related.length > 0 ? (
+          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+            {related.map((match) => (
+              <li key={match.courseId} className="card p-4">
+                <Link className="link font-semibold" href={`/courses/${encodeURIComponent(match.courseId)}`}>{match.title}</Link>
+              </li>
             ))}
           </ul>
-        </section>
-      )}
+        ) : <p className="mt-2 text-ink-soft">No similar courses are available yet.</p>}
+      </section>
     </>
   );
 }

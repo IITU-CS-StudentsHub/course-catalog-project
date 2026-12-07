@@ -6,10 +6,12 @@ import { Eye, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { deleteLesson, saveLesson, type LessonForm } from "@/app/admin/actions";
 import { Field } from "@/components/form";
 import Modal from "@/components/admin/Modal";
+import TranscriptEditor from "@/components/admin/TranscriptEditor";
 import { clock, fileSize } from "@/lib/format";
 import { loginUrl } from "@/lib/safe-next";
 import type { LessonAdmin } from "@/lib/types";
 import { precheckVideo, uploadVideo, VIDEO_ACCEPT } from "@/lib/upload";
+import { useCourseEvents } from "@/lib/use-course-events";
 
 type Props = { courseId: string; lessons: LessonAdmin[]; maxVideoMb: number };
 
@@ -67,13 +69,14 @@ function LessonEditor({
   const [progress, setProgress] = useState<number | null>(null);
   const [pending, startTransition] = useTransition();
   const busy = pending || progress !== null;
+  const ready = Boolean(lesson?.hasVideo || current?.hasVideo);
 
   function validate(): Record<string, string> {
     const e: Record<string, string> = {};
     const total = form.minutes * 60 + form.seconds;
     if (form.title.trim().length < 3 || form.title.trim().length > 120) e.title = "Title must have 3 to 120 characters";
     if (form.description.length > 2000) e.description = "At most 2000 characters";
-    if (!Number.isInteger(form.minutes) || !Number.isInteger(form.seconds) || form.seconds > 59 || total < 1 || total > 21600) {
+    if (!ready && (!Number.isInteger(form.minutes) || !Number.isInteger(form.seconds) || form.seconds > 59 || total < 1 || total > 21600)) {
       e.durationSeconds = "Duration must be from 0:01 to 6:00:00";
     }
     if (form.position && !/^[1-9]\d{0,3}$/.test(form.position)) e.position = "Order must be a positive number";
@@ -93,7 +96,7 @@ function LessonEditor({
     const payload: LessonForm = {
       title: form.title.trim(),
       description: form.description,
-      durationSeconds: form.minutes * 60 + form.seconds,
+      durationSeconds: ready ? undefined : form.minutes * 60 + form.seconds,
       position: form.position ? Number(form.position) : null,
       isPreview: form.isPreview,
     };
@@ -111,7 +114,7 @@ function LessonEditor({
       setProgress(0);
       const upload = await uploadVideo(result.data.id, file, setProgress);
       setProgress(null);
-      if (upload.ok) return onSaved(`“${result.data.title}” was saved with its video.`, true);
+      if (upload.ok) return onSaved(`“${result.data.title}” was saved. The video is processing.`, true);
       if (upload.status === 401) return router.push(loginUrl(`/admin/courses/${courseId}/lessons`, "expired"));
       setErrors({ video: `${upload.message}. The lesson was saved as a draft — choose another file.` });
       onSaved(`“${result.data.title}” was saved as a draft.`, false);
@@ -121,6 +124,7 @@ function LessonEditor({
   const invalid = (name: string) => (errors[name] ? { "aria-invalid": true, "aria-describedby": `${name}-error` } : {});
 
   return (
+    <>
     <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
       <Field id="title" label="Title" error={errors.title}>
         <input id="title" className="input" value={form.title} maxLength={120} onChange={(e) => setForm({ ...form, title: e.target.value })} {...invalid("title")} />
@@ -128,6 +132,7 @@ function LessonEditor({
       <Field id="description" label="Description" error={errors.description}>
         <textarea id="description" className="input min-h-24" value={form.description} maxLength={2000} onChange={(e) => setForm({ ...form, description: e.target.value })} {...invalid("description")} />
       </Field>
+      {ready ? <p className="text-sm text-ink-soft">Video duration: {clock((lesson ?? current)!.durationSeconds)}</p> :
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1.5 text-[15px] font-semibold">Duration</legend>
         <div className="flex items-center gap-2">
@@ -143,7 +148,7 @@ function LessonEditor({
             {errors.durationSeconds}
           </p>
         )}
-      </fieldset>
+      </fieldset>}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="position" label="Order (optional)" error={errors.position} hint="Empty: the lesson goes last.">
           <input id="position" inputMode="numeric" className="input" value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} {...invalid("position")} />
@@ -181,6 +186,8 @@ function LessonEditor({
         </button>
       </div>
     </form>
+    {current && <TranscriptEditor lessonId={current.id} />}
+    </>
   );
 }
 
@@ -212,6 +219,7 @@ function RowUpload({ lesson, maxVideoMb, onDone }: { lesson: LessonAdmin; maxVid
 
 export default function AdminLessons({ courseId, lessons, maxVideoMb }: Props) {
   const router = useRouter();
+  useCourseEvents({ courseId, signedIn: true, initialLikes: 0, initialEnrolled: 0, refreshOnReconnect: true });
   const [editing, setEditing] = useState<LessonAdmin | "new" | null>(null);
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
@@ -311,7 +319,7 @@ export default function AdminLessons({ courseId, lessons, maxVideoMb }: Props) {
           <LessonEditor
             key={editing === "new" ? "new" : editing.id}
             courseId={courseId}
-            lesson={editing === "new" ? null : editing}
+            lesson={editing === "new" ? null : lessons.find((lesson) => lesson.id === editing.id) ?? editing}
             maxVideoMb={maxVideoMb}
             onSaved={(text, close) => {
               if (close) setEditing(null);

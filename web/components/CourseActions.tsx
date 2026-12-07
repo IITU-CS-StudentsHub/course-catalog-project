@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Heart } from "lucide-react";
 import { cancelEnrollment, enrollInCourse, likeCourse } from "@/app/courses/[id]/actions";
 import { loginUrl } from "@/lib/safe-next";
+import { useCourseEvents } from "@/lib/use-course-events";
 
 type Props = {
   courseId: string;
@@ -17,9 +18,8 @@ type Props = {
 
 export default function CourseActions(props: Props) {
   const router = useRouter();
-  const [likes, setLikes] = useState(props.initialLikes);
+  const { likes, enrolled, connection, setLikes, setEnrolled } = useCourseEvents(props);
   const [liked, setLiked] = useState(false);
-  const [enrolled, setEnrolled] = useState(props.initialEnrolled);
   const [enrollmentId, setEnrollmentId] = useState(props.initialEnrollmentId);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -35,7 +35,7 @@ export default function CourseActions(props: Props) {
     startTransition(async () => {
       const result = await likeCourse(props.courseId);
       if (result.ok) {
-        setLikes(result.data.likes);
+        setLikes((count) => Math.max(count, result.data.likes));
         setLiked(true);
       } else if (result.status === 401) toLogin(true);
       else setError(result.message);
@@ -50,7 +50,7 @@ export default function CourseActions(props: Props) {
       if (result.ok) {
         setEnrollmentId(result.data.enrollmentId);
         setEnrolled(result.data.enrolledCount);
-        router.refresh(); // server-rendered facts on the page show the new count too
+        router.refresh(); // update the lesson list and progress for this student
       } else if (result.status === 401) toLogin(true);
       else setError(result.message);
     });
@@ -100,10 +100,17 @@ export default function CourseActions(props: Props) {
           <Heart className={liked ? "h-5 w-5 fill-current" : "h-5 w-5"} aria-hidden /> Like
         </button>
       </div>
-      <p aria-live="polite" className="text-[15px] text-ink-soft">
-        <strong className="text-ink">{enrolled.toLocaleString("en-US")}</strong> already enrolled ·{" "}
-        <strong className="text-ink">{likes.toLocaleString("en-US")}</strong> likes
-      </p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p aria-live="polite" className="text-[15px] text-ink-soft">
+          <strong className="text-ink">{enrolled.toLocaleString("en-US")}</strong> already enrolled ·{" "}
+          <strong className="text-ink">{likes.toLocaleString("en-US")}</strong> likes
+        </p>
+        {props.signedIn && (
+          <span className="text-sm text-muted" role="status">
+            {connection === "online" ? "Online" : connection === "expired" ? "Sign in to reconnect" : "Reconnecting…"}
+          </span>
+        )}
+      </div>
       {error && (
         <p role="alert" className="text-sm font-semibold text-red-700">
           {error}
