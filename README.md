@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/IITU-CS-StudentsHub/course-catalog-project/actions/workflows/ci.yml/badge.svg)](https://github.com/IITU-CS-StudentsHub/course-catalog-project/actions/workflows/ci.yml)
 
-A university course catalog: guests browse courses, students register, enroll and learn from video lessons, and administrators manage courses and upload lesson videos. The stack is Next.js 16 (App Router) in front of a FastAPI REST + GraphQL API on PostgreSQL 18 with pgvector, all in Docker Compose. Live updates over WebSocket and AI recommendations and search come in later stages.
+A university course catalog: guests browse courses, students register, enroll and track progress through video lessons, and administrators manage courses and upload lesson videos. Next.js 16 (App Router) fronts a FastAPI REST and GraphQL API with WebSocket updates and a PostgreSQL 18 database, all in Docker Compose.
 
-> **Status:** stages 1–2 are done (foundation and security; containers, course admin and video upload). Plan: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md), proposal: [`docs/PROPOSAL.md`](docs/PROPOSAL.md).
+> **Status:** Stage 5 includes recommendations, semantic search, sourced catalog and lesson answers, video processing, and PDF certificates. Public deployment and the defense are the remaining stage. See the [implementation plan](docs/IMPLEMENTATION_PLAN.md) and [demo script](docs/DEMO.md).
 
 ## Quick start
 
@@ -26,7 +26,7 @@ On the first start the API applies the migrations and loads the demo data with s
 
 ## Local development without Docker
 
-Requirements: Python 3.13, Node.js 22, PostgreSQL 16+ with the `vector` extension available.
+Requirements: Python 3.13, Node.js 22, PostgreSQL 16+ with `pgvector`, and FFmpeg (`ffmpeg` and `ffprobe` on the path).
 
 ```bash
 # 1. Database: an empty database and a user that owns it
@@ -44,6 +44,7 @@ VIDEO_DIR=./data/videos
 EOF
 alembic upgrade head
 python seed_data.py            # idempotent: safe to run again
+python reindex.py              # compute missing or outdated course vectors
 uvicorn main:app --reload --port 8000
 
 # 3. Frontend (terminal 2)
@@ -78,9 +79,17 @@ docker compose exec -T api alembic check
 
 `check_all.py` reads `MAX_VIDEO_MB` (50 by default) for the 413 check: use the same value as the API (CI uses 2).
 
-The last line is `N of N as expected`, and the exit code is `0` only when every check passed. The script can run any number of times: it creates its own `check-<random>@example.test` users and temporary courses and removes the courses afterwards.
+The last line is `N of N as expected`, and the exit code is `0` only when every check passed. The script covers the permissions matrix, video upload and Range delivery, lesson progress, WebSocket events, and the GraphQL query budget. It creates its own `check-<random>@example.test` users and temporary courses and removes the courses afterwards.
 
 Code quality: `ruff check api` and `cd web && npm run lint && npm run build`.
+
+## AI assistant
+
+Sign in and open **Course assistant** for recommendations, semantic search and catalog questions. A lesson with an indexed transcript also accepts questions with clickable timecodes. The default `AI_MODE=mock` uses deterministic local embeddings and answers. Compose builds missing demo course vectors at startup in mock mode, which is also the mode used by `check_all.py` and CI.
+
+When you are ready to use OpenAI, set `AI_MODE=live` and `OPENAI_API_KEY` in the server's environment. For local Compose, set them in the ignored root `.env` and run `docker compose up -d api` to recreate the API container. The default model, [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna), runs with reasoning effort set to `none` for this request. Select another compatible model with `OPENAI_MODEL`. Missing or unusable live credentials return `503 ai-unavailable` from the recommendations endpoint while the catalog remains available.
+
+Run `docker compose exec -T api python reindex.py` after switching embedding models. Re-save existing lesson transcripts in the lesson editor to index them in the selected mode. Search, catalog questions and lesson questions use vectors from the selected embedding model.
 
 ## Public deployment
 
@@ -91,5 +100,6 @@ Week 15 (`DEP-05`): the HTTPS address will be added here. Deployment instruction
 - [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md): the stage plan, permissions matrix and decisions
 - [`docs/PROPOSAL.md`](docs/PROPOSAL.md): the extra features, data model, risks and weekly plan
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): architecture, permissions and ADRs
+- [`docs/DEMO.md`](docs/DEMO.md): seven-minute defense demo and fallback screenshots
 - [`docs/TEAM.md`](docs/TEAM.md): roles and requirement ownership
 - [`docs/AI_USE.md`](docs/AI_USE.md): how AI assistants were used
