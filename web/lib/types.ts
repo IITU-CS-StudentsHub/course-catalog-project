@@ -10,6 +10,25 @@ export type Course = {
   likes: number;
   level: Level;
   enrolledCount: number;
+  lessonsCount: number;
+  durationSeconds: number;
+};
+
+export type LessonPublic = {
+  id: number;
+  position: number;
+  title: string;
+  durationSeconds: number;
+  isPreview: boolean;
+};
+
+export type LessonAdmin = LessonPublic & {
+  courseId: string;
+  description: string;
+  hasVideo: boolean;
+  videoType: "mp4" | "webm" | null;
+  videoSize: number | null;
+  videoStatus: "draft" | "processing" | "ready" | "failed";
 };
 
 export type CurrentUser = {

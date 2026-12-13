@@ -47,7 +47,8 @@ export default function CourseCard({ course, as: Tag = "li" }: { course: Course;
               </span>
             </div>
             <p className="text-sm text-muted">
-              {levelLabel(course.level)} · {course.isElective ? "Elective" : "Required course"} · {course.credits} credits
+              {levelLabel(course.level)} · {course.isElective ? "Elective" : "Required"} · {course.credits} credits
+              {course.lessonsCount > 0 && ` · ${course.lessonsCount} ${course.lessonsCount === 1 ? "lesson" : "lessons"}`}
             </p>
           </div>
         </div>

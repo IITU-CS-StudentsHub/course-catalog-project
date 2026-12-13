@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Award, BarChart3, Clock, Heart, MonitorPlay, Shapes, Users } from "lucide-react";
+import { Award, BarChart3, Clock, Eye, Heart, Lock, MonitorPlay, PlayCircle, Shapes, Users } from "lucide-react";
 import CourseActions from "@/components/CourseActions";
 import CourseCard, { levelLabel } from "@/components/CourseCard";
 import CourseThumb from "@/components/CourseThumb";
 import { LogoMark } from "@/components/Logo";
 import { apiJson } from "@/lib/api";
+import { clock, humanDuration, plural } from "@/lib/format";
 import { getCourse, getCoursePage } from "@/lib/courses";
 import { getSession } from "@/lib/dal";
-import type { EnrollmentDetail } from "@/lib/types";
+import type { EnrollmentDetail, LessonPublic } from "@/lib/types";
 
 type Params = Promise<{ id: string }>;
 
@@ -34,6 +35,8 @@ export default async function CoursePage({ params }: { params: Params }) {
     });
     enrollmentId = mine.find((e) => e.courseId === course.id)?.id ?? null;
   }
+  // The public list: only lessons with a video, only public fields (Table 5.1).
+  const lessons = await apiJson<LessonPublic[]>(`/courses/${encodeURIComponent(course.id)}/lessons`);
   const related = (await getCoursePage({ sort: "popular", page: 1, pageSize: 5, level: course.level })).courses
     .filter((c) => c.id !== course.id)
     .slice(0, 4);
@@ -112,15 +115,47 @@ export default async function CoursePage({ params }: { params: Params }) {
             <h2 id="lessons-title" className="text-2xl font-bold">
               Course content
             </h2>
-            <div className="mt-4 flex items-start gap-4 rounded-lg border border-dashed border-line p-6">
-              <MonitorPlay className="h-8 w-8 shrink-0 text-brand-600" aria-hidden />
-              <div>
-                <p className="font-bold">Video lessons are on the way</p>
-                <p className="text-ink-soft">
-                  Lessons, progress tracking and the “Continue” button appear here once the instructor publishes them.
-                </p>
+            {lessons.length === 0 ? (
+              <div className="mt-4 flex items-start gap-4 rounded-lg border border-dashed border-line p-6">
+                <MonitorPlay className="h-8 w-8 shrink-0 text-brand-600" aria-hidden />
+                <div>
+                  <p className="font-bold">Video lessons are on the way</p>
+                  <p className="text-ink-soft">Lessons appear here once the instructor publishes them.</p>
+                </div>
               </div>
-            </div>
+            ) : (
+              <>
+                <p className="mt-1 text-ink-soft">
+                  {plural(lessons.length, "lesson")} · {humanDuration(course.durationSeconds)} of video
+                </p>
+                <ol className="mt-4 divide-y divide-line rounded-lg border border-line">
+                  {lessons.map((lesson) => {
+                    const open = lesson.isPreview || enrollmentId !== null;
+                    return (
+                      <li key={lesson.id} className="flex items-center gap-4 px-4 py-3.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold text-brand-700">
+                          {lesson.position}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold">{lesson.title}</p>
+                          {lesson.isPreview && (
+                            <span className="chip mt-0.5 gap-1 bg-brand-50 text-brand-700">
+                              <Eye className="h-3.5 w-3.5" aria-hidden /> Free preview
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-sm tabular-nums text-ink-soft">{clock(lesson.durationSeconds)}</span>
+                        {open ? (
+                          <PlayCircle className="h-5 w-5 text-brand-600" aria-label="Available" />
+                        ) : (
+                          <Lock className="h-5 w-5 text-muted" aria-label="Enroll to unlock" />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </>
+            )}
           </section>
         </div>
 
@@ -129,7 +164,8 @@ export default async function CoursePage({ params }: { params: Params }) {
             <h2 className="text-lg font-bold">This course includes</h2>
             <ul className="flex flex-col gap-2 text-ink-soft">
               <li className="flex items-center gap-2">
-                <MonitorPlay className="h-4 w-4 text-brand-600" aria-hidden /> Video lessons
+                <MonitorPlay className="h-4 w-4 text-brand-600" aria-hidden />{" "}
+                {course.lessonsCount ? `${plural(course.lessonsCount, "video lesson")} · ${humanDuration(course.durationSeconds)}` : "Video lessons"}
               </li>
               <li className="flex items-center gap-2">
                 <Clock className="h-4 w-4 text-brand-600" aria-hidden /> Learn at your own pace
