@@ -6,7 +6,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from models import Course, Enrollment, Student, User
+import video_storage
+from models import Course, Enrollment, Lesson, Student, User
 
 # Constraint name -> code. Names come from the naming_convention in db.py.
 CONSTRAINT_ERRORS = {
@@ -26,6 +27,9 @@ MESSAGES = {
     "enrollment-not-found": "Enrollment not found",
     "course-id-taken": "A course with this id already exists",
     "course-has-enrollments": "The course has enrollments and cannot be deleted",
+    "lesson-not-found": "Lesson not found",
+    "video-not-found": "This lesson has no video",
+    "not-enrolled": "Enroll in the course to open this lesson",
 }
 
 
@@ -132,6 +136,26 @@ def enrolled_count_subquery():
     )
 
 
+def lessons_aggregate_subqueries():
+    """Number and total duration of ready lessons, as correlated subqueries (API-05)."""
+    ready = (Lesson.course_id == Course.id) & (Lesson.video_status == "ready")
+    count = select(func.count(Lesson.id)).where(ready).correlate(Course).scalar_subquery()
+    duration = (
+        select(func.coalesce(func.sum(Lesson.duration_seconds), 0)).where(ready).correlate(Course).scalar_subquery()
+    )
+    return count, duration
+
+
+def course_with_aggregates():
+    lessons_count, duration = lessons_aggregate_subqueries()
+    return select(
+        Course,
+        enrolled_count_subquery().label("enrolled_count"),
+        lessons_count.label("lessons_count"),
+        duration.label("duration_seconds"),
+    )
+
+
 def get_course(db: Session, course_id: str) -> Course:
     course = db.get(Course, course_id)
     if course is None:
@@ -178,10 +202,14 @@ def update_course(db: Session, course_id: str, data: dict) -> Course:
 
 def delete_course(db: Session, course_id: str) -> None:
     course = get_course(db, course_id)
+    keys = _lesson_file_keys(db, select(Lesson).where(Lesson.course_id == course_id))
     db.delete(course)
     emit(db, "course.deleted", courseId=course_id)
     # Same FK, different meaning: on delete it is a conflict, not a missing course (FR-07).
     commit(db, overrides={"enrollments_course_id_fkey": "course-has-enrollments"})
+    # Files go only after the rows are gone (lessons are deleted by ON DELETE CASCADE).
+    for key in keys:
+        video_storage.delete(key)
 
 
 # --- enrollments --------------------------------------------------------------------
@@ -216,3 +244,100 @@ def cancel_enrollment(db: Session, user: User, enrollment_id: int) -> None:
     db.flush()
     emit(db, "enrollment.deleted", courseId=course_id, enrolled=enrolled_count(db, course_id))
     commit(db)
+
+
+# --- lessons (VID-02, Table 5.1) ---------------------------------------------------------
+
+
+def _lesson_file_keys(db: Session, stmt) -> list[str]:
+    keys: list[str] = []
+    for lesson in db.scalars(stmt):
+        keys += [k for k in (lesson.video_key, lesson.poster_key) if k]
+    return keys
+
+
+def lessons_of_course(db: Session, course_id: str, include_drafts: bool) -> list[Lesson]:
+    get_course(db, course_id)
+    stmt = select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.position, Lesson.id)
+    if not include_drafts:
+        stmt = stmt.where(Lesson.video_status == "ready")
+    return list(db.scalars(stmt))
+
+
+def is_enrolled(db: Session, user: User, course_id: str) -> bool:
+    if user.student_id is None:
+        return False
+    stmt = select(Enrollment.id).where(Enrollment.course_id == course_id, Enrollment.student_id == user.student_id)
+    return db.scalar(stmt) is not None
+
+
+def get_lesson_for_admin(db: Session, lesson_id: int) -> Lesson:
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise ServiceError("lesson-not-found")
+    return lesson
+
+
+def get_lesson_for(db: Session, user: User, lesson_id: int) -> Lesson:
+    """Admin: any lesson. Others: only ready lessons; enrolled students, or anyone signed in for a preview."""
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise ServiceError("lesson-not-found")
+    if user.role == "admin":
+        return lesson
+    if lesson.video_status != "ready":
+        raise ServiceError("lesson-not-found")  # a draft does not exist for non-admins
+    if lesson.is_preview or is_enrolled(db, user, lesson.course_id):
+        return lesson
+    raise ServiceError("not-enrolled")
+
+
+def create_lesson(db: Session, course_id: str, data: dict) -> Lesson:
+    get_course(db, course_id)
+    if data.get("position") is None:
+        last = db.scalar(select(func.max(Lesson.position)).where(Lesson.course_id == course_id))
+        data["position"] = (last or 0) + 1
+    lesson = Lesson(course_id=course_id, **data)
+    db.add(lesson)
+    commit(db)
+    return lesson
+
+
+def update_lesson(db: Session, lesson_id: int, data: dict) -> Lesson:
+    lesson = get_lesson_for_admin(db, lesson_id)
+    if data.get("position") is None:
+        data.pop("position", None)  # keep the current position
+    for key, value in data.items():
+        setattr(lesson, key, value)
+    emit(db, "course.updated", courseId=lesson.course_id)
+    commit(db)
+    return lesson
+
+
+def delete_lesson(db: Session, lesson_id: int) -> None:
+    lesson = get_lesson_for_admin(db, lesson_id)
+    keys = [k for k in (lesson.video_key, lesson.poster_key) if k]
+    course_id = lesson.course_id
+    db.delete(lesson)  # progress marks go by ON DELETE CASCADE
+    emit(db, "course.updated", courseId=course_id)
+    commit(db)
+    for key in keys:
+        video_storage.delete(key)
+
+
+def attach_video(db: Session, lesson: Lesson, key: str, kind: str, size: int) -> Lesson:
+    """Point the lesson at a freshly written file; the old file is deleted only after the commit."""
+    old = [k for k in (lesson.video_key, lesson.poster_key) if k]
+    lesson.video_key, lesson.video_type, lesson.video_size = key, kind, size
+    lesson.poster_key = None
+    lesson.video_status = "ready"
+    emit(db, "course.updated", courseId=lesson.course_id)
+    try:
+        commit(db)
+    except Exception:
+        video_storage.delete(key)  # no orphan file when the DB write fails
+        raise
+    for k in old:
+        if k != key:
+            video_storage.delete(k)
+    return lesson
