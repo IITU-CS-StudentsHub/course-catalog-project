@@ -4,15 +4,20 @@ Run any number of times: existing rows are kept, nothing is duplicated.
 """
 
 import logging
+import shutil
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+import video_storage
 from config import settings
 from db import SessionLocal
 from logs import setup_logging
-from models import Course, Enrollment, Student, User
+from models import Course, Enrollment, Lesson, LessonProgress, Student, User
 from security import password_hash
 
 log = logging.getLogger("seed")
@@ -96,6 +101,71 @@ ENROLLMENTS = [
 ]
 
 
+SEED_DIR = Path(__file__).resolve().parent / "seed"
+SEED_NAMESPACE = uuid.UUID("6f1d3c2e-8a4b-4c1e-9f7a-2b5d8e0c4a11")
+
+# course id -> lessons (title, description, is_preview). Every lesson gets the 5-second demo clip.
+LESSONS = {
+    "modern-frontend": [
+        ("Welcome and course overview", "What we build in this course and how the lessons fit together.", True),
+        ("React components and props", "Split a page into components and pass data down with props.", False),
+        ("Server and Client Components", "When code runs on the server, when in the browser, and why it matters.", False),
+        ("Routing with the App Router", "Layouts, dynamic segments and loading states in Next.js.", False),
+    ],
+    "backend-fastapi": [
+        ("Your first FastAPI endpoint", "Install FastAPI, write a route and explore the automatic docs.", True),
+        ("Validation with Pydantic", "Describe request bodies and get clear 422 errors for free.", False),
+        ("Dependencies and errors", "Share logic between routes and return Problem Details.", False),
+    ],
+    "ai-integration": [
+        ("What large language models can do", "A tour of LLM features you can add to an application.", True),
+        ("Prompts as files", "Keep system prompts out of code and pass user text as data.", False),
+        ("Structured output", "Validate model answers against a schema and retry once.", False),
+        ("Embeddings and semantic search", "Turn text into vectors and find courses by meaning.", False),
+        ("Retrieval-augmented generation", "Answer questions only from the documents you found.", False),
+    ],
+}
+# (student e-mail, course id, completed lesson positions, resume position in seconds)
+PROGRESS = [("aigerim@example.com", "modern-frontend", [1, 2], 3)]
+
+
+def seed_lessons(db: Session, student_ids: dict[str, int]) -> int:
+    """Lessons with deterministic file names, so a second run copies nothing and inserts nothing."""
+    created_files = 0
+    for course_id, lessons in LESSONS.items():
+        for position, (title, description, preview) in enumerate(lessons, start=1):
+            kind = "webm" if (course_id, position) == ("ai-integration", 5) else "mp4"
+            key = f"{uuid.uuid5(SEED_NAMESPACE, f'{course_id}/{position}').hex}.{kind}"
+            source = SEED_DIR / f"sample.{kind}"
+            target = video_storage.path_for(key)
+            if not target.exists():
+                shutil.copyfile(source, target)
+                created_files += 1
+            db.execute(
+                insert(Lesson)
+                .values(
+                    course_id=course_id, position=position, title=title, description=description,
+                    duration_seconds=5, is_preview=preview, video_key=key, video_type=kind,
+                    video_size=source.stat().st_size, video_status="ready",
+                )
+                .on_conflict_do_nothing(index_elements=["video_key"])
+            )
+    db.flush()
+    for email, course_id, completed, resume in PROGRESS:
+        lessons = db.scalars(select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.position)).all()
+        rows = [
+            dict(
+                student_id=student_ids[email], lesson_id=lesson.id,
+                completed_at=datetime.now(UTC) if lesson.position in completed else None,
+                position_seconds=resume if lesson.position == max(completed) + 1 else 0,
+            )
+            for lesson in lessons
+            if lesson.position in completed or lesson.position == max(completed) + 1
+        ]
+        db.execute(insert(LessonProgress).values(rows).on_conflict_do_nothing(index_elements=["student_id", "lesson_id"]))
+    return created_files
+
+
 def seed_demo(db: Session) -> None:
     db.execute(
         insert(Course)
@@ -129,8 +199,13 @@ def seed_demo(db: Session) -> None:
         .values([dict(course_id=c, student_id=student_ids[s]) for c, s in ENROLLMENTS])
         .on_conflict_do_nothing(index_elements=["course_id", "student_id"])
     )
+    copied = seed_lessons(db, student_ids)
     db.commit()
-    log.info("demo data ready: %d courses, %d students, %d accounts", len(COURSES), len(STUDENTS), len(DEMO_USERS))
+    lessons = sum(len(v) for v in LESSONS.values())
+    log.info(
+        "demo data ready: %d courses, %d students, %d accounts, %d lessons (%d video files copied)",
+        len(COURSES), len(STUDENTS), len(DEMO_USERS), lessons, copied,
+    )
 
 
 def bootstrap_admin(db: Session) -> None:
