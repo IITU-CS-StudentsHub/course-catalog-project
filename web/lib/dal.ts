@@ -38,3 +38,12 @@ export async function getTokenForAction(): Promise<{ user: CurrentUser; token: s
   const session = await getSession();
   return session.status === "ok" ? { user: session.user, token: session.token } : null;
 }
+
+/**
+ * Admin pages: a guest goes to sign-in, a student gets `null` and the page shows
+ * "Insufficient permissions" (spec 5.4). The role is checked here, not only in proxy.ts.
+ */
+export async function verifyAdmin(next: string): Promise<{ user: CurrentUser; token: string } | null> {
+  const session = await verifySession(next);
+  return session.user.role === "admin" ? session : null;
+}

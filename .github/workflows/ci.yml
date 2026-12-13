@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   api-lint:
     name: API lint (ruff)
@@ -37,5 +41,42 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
-  # Stage 2 adds the `stack` job: docker compose up --build --wait, alembic check,
-  # MAX_VIDEO_MB=2 python check_all.py (QA-05).
+  stack:
+    name: Docker stack, migrations and check_all.py (QA-05)
+    runs-on: ubuntu-latest
+    needs: [api-lint, web]
+    env:
+      MAX_VIDEO_MB: "2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare .env from the example (no secrets in CI)
+        run: |
+          cp .env.example .env
+          sed -i 's/^MAX_VIDEO_MB=.*/MAX_VIDEO_MB=2/' .env
+
+      - name: Build and start (docker compose up --build --wait)
+        run: docker compose up --build --wait --wait-timeout 300
+
+      - name: Models and migrations match (alembic check)
+        run: docker compose exec -T api alembic check
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: check_all.py
+        run: |
+          pip install httpx websockets
+          python check_all.py
+
+      - name: Repeatable (second run)
+        run: python check_all.py
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v

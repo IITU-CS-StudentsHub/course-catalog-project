@@ -27,6 +27,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "lesson-not-found": (404, "Lesson not found"),
     "video-not-found": (404, "Video not found"),
     "not-enrolled": (403, "Enrollment required"),
+    "student-profile-required": (403, "Student profile required"),
 }
 
 # Default problem type for a bare HTTP status.

@@ -8,5 +8,5 @@ ignore = ["B008"]  # FastAPI dependencies use calls in default arguments
 [lint.isort]
 known-first-party = [
   "auth", "config", "counter", "db", "graphql_api", "logs", "models", "problem",
-  "rate_limit", "routers", "schemas", "security", "services", "seed_data",
+  "rate_limit", "routers", "schemas", "security", "services", "seed_data", "video_storage",
 ]

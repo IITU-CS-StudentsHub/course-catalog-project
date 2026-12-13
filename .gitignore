@@ -27,3 +27,7 @@ data/
 .DS_Store
 .idea/
 .vscode/
+
+# Local helper files
+Claude outputs/
+commit_stage*.sh

@@ -50,6 +50,8 @@ class CourseOut(CamelModel):
     likes: int
     level: str
     enrolled_count: int = 0
+    lessons_count: int = 0
+    duration_seconds: int = 0
 
 
 class CourseUpdate(CamelInput):
@@ -70,6 +72,56 @@ class CourseUpdate(CamelInput):
 
 class CourseCreate(CourseUpdate):
     id: str = Field(min_length=1, max_length=64, pattern=COURSE_ID_PATTERN)
+
+
+# --- lessons --------------------------------------------------------------------------
+
+
+class LessonIn(CamelInput):
+    title: str = Field(min_length=3, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    duration_seconds: int = Field(ge=1, le=21600)
+    position: int | None = Field(default=None, ge=1, le=10_000)
+    is_preview: bool = False
+
+    @field_validator("title")
+    @classmethod
+    def _strip_title(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("Title must have 3 to 120 characters")
+        return value
+
+
+class LessonPublic(CamelModel):
+    """What guests and students see in a course's lesson list (Table 5.1)."""
+
+    id: int
+    position: int
+    title: str
+    duration_seconds: int
+    is_preview: bool
+
+
+class LessonAdmin(LessonPublic):
+    course_id: str
+    description: str
+    has_video: bool
+    video_type: str | None
+    video_size: int | None
+    video_status: str
+
+
+class LessonDetail(CamelModel):
+    id: int
+    course_id: str
+    position: int
+    title: str
+    description: str
+    duration_seconds: int
+    is_preview: bool
+    has_video: bool
+    video_type: str | None
 
 
 class CourseStats(CamelModel):
