@@ -1,0 +1,29 @@
+# Secrets (SEC-10): never commit real environment files
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ruff_cache/
+.pytest_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Uploaded media and local data
+videos/
+data/
+*.log
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
