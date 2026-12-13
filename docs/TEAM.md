@@ -33,3 +33,16 @@ Replace the placeholders with names and GitHub handles before Stage 1 acceptance
 | SEC-12 Error masking and audit log | Data & Security | |
 | QA-01..04 `check_all.py` | DevOps & AI | |
 | DOC-01 README | DevOps & AI | |
+| FR-06 Cancel enrollment | Backend + Frontend | |
+| FR-07 Course management (`/admin/courses`) | Frontend + Backend | |
+| FR-08 Demo data with video | Data & Security | |
+| VID-01 Lesson tables | Data & Security | |
+| VID-02 Lesson CRUD | Backend | |
+| VID-03, SEC-14 Video upload | Backend | |
+| VID-06 Admin lessons page, streaming upload | Frontend | |
+| UI-01, UI-02 States and forms | Frontend | |
+| API-03, API-06 Migrations and constraints | Data & Security | |
+| SEC-11 Production mode | Data & Security | |
+| DEP-01..04 Docker Compose | DevOps & AI | |
+| QA-05 CI | DevOps & AI | |
+| DOC-02 Proposal | All | |
