@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { Heart, Users } from "lucide-react";
+import { Heart, Star, Users } from "lucide-react";
 import CourseThumb from "@/components/CourseThumb";
+import FavoriteButton from "@/components/FavoriteButton";
 import { LogoMark } from "@/components/Logo";
 import type { Course } from "@/lib/types";
 
@@ -14,9 +15,11 @@ export function levelLabel(level: Course["level"]): string {
   return LEVEL_LABEL[level];
 }
 
-export default function CourseCard({ course, as: Tag = "li" }: { course: Course; as?: "li" | "div" }) {
+export default function CourseCard({
+  course, as: Tag = "li", favorite,
+}: { course: Course; as?: "li" | "div"; favorite?: boolean }) {
   return (
-    <Tag className="h-full">
+    <Tag className="relative h-full">
       <Link
         href={`/courses/${course.id}`}
         className="group flex h-full flex-col overflow-hidden rounded-lg border border-line bg-white shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]"
@@ -46,6 +49,13 @@ export default function CourseCard({ course, as: Tag = "li" }: { course: Course;
                 {course.enrolledCount} {course.enrolledCount === 1 ? "learner" : "learners"}
               </span>
             </div>
+            {course.averageRating !== null && (
+              <span className="inline-flex items-center gap-1 text-sm text-ink-soft">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-600" aria-hidden />
+                <span>{course.averageRating.toFixed(1)} / 5</span>
+                <span>({course.reviewsCount} {course.reviewsCount === 1 ? "review" : "reviews"})</span>
+              </span>
+            )}
             <p className="text-sm text-muted">
               {levelLabel(course.level)} · {course.isElective ? "Elective" : "Required"} · {course.credits} credits
               {course.lessonsCount > 0 && ` · ${course.lessonsCount} ${course.lessonsCount === 1 ? "lesson" : "lessons"}`}
@@ -53,6 +63,11 @@ export default function CourseCard({ course, as: Tag = "li" }: { course: Course;
           </div>
         </div>
       </Link>
+      {favorite !== undefined && (
+        <div className="absolute right-4 top-4">
+          <FavoriteButton courseId={course.id} saved={favorite} compact />
+        </div>
+      )}
     </Tag>
   );
 }

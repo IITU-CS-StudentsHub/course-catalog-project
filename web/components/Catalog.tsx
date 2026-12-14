@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight, SearchX, SlidersHorizontal, X } from "lucide
 import CourseCard from "@/components/CourseCard";
 import { apiQueryString, LEVELS, pageQueryString } from "@/lib/catalog";
 import { cx } from "@/lib/cx";
-import type { CatalogQuery, Course, Level, SortOrder } from "@/lib/types";
+import type { CatalogQuery, Course, Level, PopularTag, SortOrder } from "@/lib/types";
 
 // Public reads go straight to the API from the browser (CORS, section 4 of the spec).
 const PUBLIC_API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -44,7 +44,9 @@ function Radio({
   );
 }
 
-export default function Catalog({ initialQuery, initialData }: { initialQuery: CatalogQuery; initialData: Data }) {
+export default function Catalog({
+  initialQuery, initialData, tags, favoriteIds,
+}: { initialQuery: CatalogQuery; initialData: Data; tags: PopularTag[]; favoriteIds: string[] | null }) {
   const [query, setQuery] = useState<CatalogQuery>(initialQuery);
   const [data, setData] = useState<Data>(initialData);
   const [status, setStatus] = useState<Status>("idle");
@@ -72,7 +74,7 @@ export default function Catalog({ initialQuery, initialData }: { initialQuery: C
   }
 
   const pages = Math.max(1, Math.ceil(data.total / query.pageSize));
-  const activeFilters = (query.level ? 1 : 0) + (query.isElective !== undefined ? 1 : 0);
+  const activeFilters = Number(Boolean(query.level)) + Number(query.isElective !== undefined) + Number(Boolean(query.tag));
   const reset = () => load({ q: query.q, sort: "popular", page: 1, pageSize: query.pageSize });
 
   const filters = (
@@ -121,6 +123,7 @@ export default function Catalog({ initialQuery, initialData }: { initialQuery: C
       </aside>
 
       <div ref={resultsRef} className="flex min-w-0 scroll-mt-24 flex-col gap-5">
+        <h2 className="sr-only">Course results</h2>
         {/* Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
           <p aria-live="polite" className="text-[15px] text-ink-soft">
@@ -169,6 +172,22 @@ export default function Catalog({ initialQuery, initialData }: { initialQuery: C
           </div>
         )}
 
+        {tags.length > 0 && (
+          <div aria-label="Popular tags" className="flex flex-wrap gap-2">
+            {tags.map((tag) => (
+              <button
+                key={tag.slug}
+                type="button"
+                aria-pressed={query.tag === tag.slug}
+                className={cx("chip gap-1 !py-1 text-sm", query.tag === tag.slug ? "bg-brand-700 text-white" : "bg-brand-50 text-brand-700")}
+                onClick={() => load({ ...query, tag: query.tag === tag.slug ? undefined : tag.slug, page: 1 })}
+              >
+                {tag.name}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Active chips */}
         {(query.q || activeFilters > 0) && (
           <div className="flex flex-wrap gap-2">
@@ -193,6 +212,15 @@ export default function Catalog({ initialQuery, initialData }: { initialQuery: C
                 className="chip gap-1 bg-brand-50 !py-1 text-sm text-brand-700 hover:bg-brand-100"
               >
                 {query.isElective ? "Electives" : "Required courses"} <X className="h-3.5 w-3.5" aria-label="Remove filter" />
+              </button>
+            )}
+            {query.tag && !tags.some((tag) => tag.slug === query.tag) && (
+              <button
+                type="button"
+                onClick={() => load({ ...query, tag: undefined, page: 1 })}
+                className="chip gap-1 bg-brand-50 !py-1 text-sm text-brand-700 hover:bg-brand-100"
+              >
+                {query.tag} <X className="h-3.5 w-3.5" aria-label="Remove filter" />
               </button>
             )}
           </div>
@@ -222,7 +250,7 @@ export default function Catalog({ initialQuery, initialData }: { initialQuery: C
             className={cx("grid gap-5 sm:grid-cols-2 xl:grid-cols-3", status === "loading" && "pointer-events-none opacity-60")}
           >
             {data.courses.map((course) => (
-              <CourseCard key={course.id} course={course} />
+              <CourseCard key={course.id} course={course} favorite={favoriteIds?.includes(course.id)} />
             ))}
           </ul>
         )}

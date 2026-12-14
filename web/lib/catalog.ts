@@ -14,10 +14,12 @@ export function parseCatalogQuery(params: RawParams): CatalogQuery {
   const level = first(params.level);
   const sort = first(params.sort);
   const elective = first(params.elective);
+  const tag = first(params.tag);
   const page = Number.parseInt(first(params.page) ?? "1", 10);
   const q = (first(params.q) ?? "").trim().slice(0, 100);
   return {
     q: q.length >= 2 ? q : undefined,
+    tag: tag && tag.length <= 40 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(tag) ? tag : undefined,
     level: LEVELS.includes(level as Level) ? (level as Level) : undefined,
     sort: sort === "title" ? "title" : ("popular" as SortOrder),
     isElective: elective === "true" ? true : elective === "false" ? false : undefined,
@@ -36,6 +38,7 @@ export function apiQueryString(q: CatalogQuery): string {
   if (q.level) params.set("level", q.level);
   if (q.isElective !== undefined) params.set("is_elective", String(q.isElective));
   if (q.q) params.set("q", q.q);
+  if (q.tag) params.set("tag", q.tag);
   return params.toString();
 }
 
@@ -43,6 +46,7 @@ export function apiQueryString(q: CatalogQuery): string {
 export function pageQueryString(q: CatalogQuery): string {
   const params = new URLSearchParams();
   if (q.q) params.set("q", q.q);
+  if (q.tag) params.set("tag", q.tag);
   if (q.level) params.set("level", q.level);
   if (q.isElective !== undefined) params.set("elective", String(q.isElective));
   if (q.sort !== "popular") params.set("sort", q.sort);

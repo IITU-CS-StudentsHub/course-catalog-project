@@ -1,14 +1,35 @@
 import type { NextRequest } from "next/server";
-import { API_URL } from "@/lib/api";
-import { checkOrigin, requireToken } from "@/lib/route-guard";
+import { API_URL, apiFetch } from "@/lib/api";
+import { checkOrigin, requireToken, routeProblem } from "@/lib/route-guard";
 
 // This route is excluded from proxy.ts (matcher skips /api/), so Next.js never buffers or truncates
 // the body: the file goes to the API as a stream (VID-06). The JWT stays on the server.
 
-const PASS_HEADERS = ["content-type", "content-length"];
+const VIDEO_HEADERS = [
+  "content-type", "content-length", "content-range", "accept-ranges", "x-content-type-options", "cache-control",
+];
 
 function lessonId(raw: string): string | null {
   return /^\d{1,18}$/.test(raw) ? raw : null;
+}
+
+export async function GET(request: NextRequest, ctx: RouteContext<"/api/lessons/[id]/video">) {
+  const token = requireToken(request);
+  if (token instanceof Response) return token;
+
+  const id = lessonId((await ctx.params).id);
+  if (!id) return routeProblem(404, "lesson-not-found", "Lesson not found");
+
+  const range = request.headers.get("range");
+  const headers: Record<string, string> = { "Accept-Encoding": "identity" };
+  if (range !== null) headers.Range = range;
+  const upstream = await apiFetch(`/lessons/${id}/video`, { token, headers, signal: request.signal });
+  const out = new Headers({ "Cache-Control": "no-store" });
+  for (const name of VIDEO_HEADERS) {
+    const value = upstream.headers.get(name);
+    if (value !== null) out.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: out });
 }
 
 export async function PUT(request: NextRequest, ctx: RouteContext<"/api/lessons/[id]/video">) {
@@ -44,9 +65,7 @@ export async function PUT(request: NextRequest, ctx: RouteContext<"/api/lessons/
   }
 
   const out = new Headers({ "Cache-Control": "no-store" });
-  for (const name of PASS_HEADERS) {
-    const value = upstream.headers.get(name);
-    if (value && name !== "content-length") out.set(name, value);
-  }
+  const contentType = upstream.headers.get("content-type");
+  if (contentType) out.set("content-type", contentType);
   return new Response(upstream.body, { status: upstream.status, headers: out });
 }

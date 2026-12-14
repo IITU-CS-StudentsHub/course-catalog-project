@@ -3,10 +3,15 @@ import Link from "next/link";
 import { BookOpen, Calendar } from "lucide-react";
 import CancelEnrollmentButton from "@/components/CancelEnrollmentButton";
 import CourseThumb from "@/components/CourseThumb";
+import ProgressBar from "@/components/ProgressBar";
 import { levelLabel } from "@/components/CourseCard";
 import { verifySession } from "@/lib/dal";
+import { lessonPath } from "@/lib/courses";
 import { gql } from "@/lib/graphql";
 import type { Level } from "@/lib/types";
+import CertificateButton from "@/components/CertificateButton";
+import { apiJson } from "@/lib/api";
+import type { CertificateRecord } from "@/lib/types";
 
 export const metadata: Metadata = { title: "My Learning" };
 
@@ -20,6 +25,7 @@ const MY_COURSES = `
           id
           enrolledAt
           course { id title credits level }
+          progress { completedLessons totalLessons percent nextLessonId resumeLessonId resumePositionSeconds }
         }
       }
     }
@@ -34,6 +40,14 @@ type MyCourses = {
         id: string;
         enrolledAt: string;
         course: { id: string; title: string; credits: number; level: Level } | null;
+        progress: {
+          completedLessons: number;
+          totalLessons: number;
+          percent: number;
+          nextLessonId: string | null;
+          resumeLessonId: string | null;
+          resumePositionSeconds: number;
+        };
       }[];
     } | null;
   };
@@ -42,7 +56,8 @@ type MyCourses = {
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
 
 export default async function MyCoursesPage() {
-  const { token } = await verifySession("/my-courses");
+  const { token, user } = await verifySession("/my-courses");
+  const certificates = user.role === "student" ? await apiJson<CertificateRecord[]>("/certificates/me", { token }) : [];
   const { me } = await gql<MyCourses>(MY_COURSES, undefined, token);
   const student = me.student;
   const enrollments = (student?.enrollments ?? []).filter((e) => e.course !== null);
@@ -83,7 +98,12 @@ export default async function MyCoursesPage() {
               In progress <span className="font-normal text-muted">({enrollments.length})</span>
             </h2>
             <ul className="flex flex-col gap-4">
-              {enrollments.map(({ id, enrolledAt, course }) => (
+              {enrollments.map(({ id, enrolledAt, course, progress }) => {
+                const lessonId = progress.resumeLessonId ?? progress.nextLessonId;
+                const link = lessonId
+                  ? lessonPath(course!.id, lessonId, progress.resumeLessonId ? progress.resumePositionSeconds : undefined)
+                  : `/courses/${course!.id}`;
+                return (
                 <li key={id} className="card flex flex-col gap-4 p-4 sm:flex-row sm:items-center">
                   <CourseThumb id={course!.id} className="aspect-[16/9] w-full shrink-0 rounded-md sm:w-48" />
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -96,17 +116,33 @@ export default async function MyCoursesPage() {
                     <p className="flex items-center gap-1.5 text-sm text-muted">
                       <Calendar className="h-4 w-4" aria-hidden /> Enrolled {dateFormat.format(new Date(enrolledAt))}
                     </p>
+                    <ProgressBar {...progress} />
                   </div>
                   <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
-                    <Link href={`/courses/${course!.id}`} className="btn-primary">
-                      Go to course
+                    <Link
+                      href={link}
+                      className="btn-primary"
+                    >
+                      {lessonId ? (progress.resumeLessonId || progress.completedLessons ? "Continue" : "Start course") : "Go to course"}
                     </Link>
+                    {progress.percent === 100 && <CertificateButton courseId={course!.id} />}
                     <CancelEnrollmentButton enrollmentId={Number(id)} courseId={course!.id} />
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </>
+        )}
+        {certificates.length > 0 && (
+          <section aria-labelledby="issued-certificates" className="mt-8">
+            <h2 id="issued-certificates" className="text-xl font-bold">Certificates</h2>
+            <ul className="mt-3 flex flex-col gap-2">
+              {certificates.map((certificate) => <li key={certificate.code}>
+                <Link className="link" href={`/certificates/${encodeURIComponent(certificate.code)}`}>{certificate.courseTitle}</Link>
+              </li>)}
+            </ul>
+          </section>
         )}
       </div>
     </>

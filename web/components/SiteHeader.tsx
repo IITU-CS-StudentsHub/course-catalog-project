@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { ChevronDown, LogOut, Menu, Search, Settings, ShieldCheck, User, X } from "lucide-react";
+import { ChevronDown, Heart, LogOut, Menu, Search, Settings, ShieldCheck, Sparkles, User, X } from "lucide-react";
 import Logo from "@/components/Logo";
 import { logout } from "@/app/account/actions";
 import { cx } from "@/lib/cx";
@@ -173,6 +173,18 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
                           <User className="h-4 w-4 text-muted" aria-hidden /> My Learning
                         </Link>
                       </li>
+                      <li>
+                        <Link href="/assistant" className="flex items-center gap-3 px-4 py-2 hover:bg-surface">
+                          <Sparkles className="h-4 w-4 text-muted" aria-hidden /> Course assistant
+                        </Link>
+                      </li>
+                      {user.role === "student" && (
+                        <li>
+                          <Link href="/favorites" className="flex items-center gap-3 px-4 py-2 hover:bg-surface">
+                            <Heart className="h-4 w-4 text-muted" aria-hidden /> Favorites
+                          </Link>
+                        </li>
+                      )}
                       {user.role === "admin" && (
                         <li>
                           <Link href="/admin/courses" className="flex items-center gap-3 px-4 py-2 hover:bg-surface">
@@ -240,6 +252,14 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
                 <Link href="/my-courses" className="rounded-md px-3 py-2.5 font-semibold hover:bg-surface">
                   My Learning
                 </Link>
+                <Link href="/assistant" className="rounded-md px-3 py-2.5 font-semibold hover:bg-surface">
+                  Course assistant
+                </Link>
+                {user.role === "student" && (
+                  <Link href="/favorites" className="rounded-md px-3 py-2.5 font-semibold hover:bg-surface">
+                    Favorites
+                  </Link>
+                )}
                 {user.role === "admin" && (
                   <Link href="/admin/courses" className="rounded-md px-3 py-2.5 font-semibold hover:bg-surface">
                     Admin panel

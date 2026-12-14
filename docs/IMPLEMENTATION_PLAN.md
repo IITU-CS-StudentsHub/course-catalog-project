@@ -487,7 +487,7 @@ Penalties to avoid: secret in history (−5), start > 10 min (−10), member can
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | empty (prod only) | password yes |
 | `AI_MODE` | `mock` | no |
 | `OPENAI_API_KEY` | empty | yes |
-| `OPENAI_MODEL` / `OPENAI_EMBEDDING_MODEL` | `gpt-4o-mini` / `text-embedding-3-small` (verify current names before Stage 4) | no |
+| `OPENAI_MODEL` / `OPENAI_EMBEDDING_MODEL` | `gpt-6-luna` / `text-embedding-3-small` | no |
 | `EMBEDDING_DIMENSIONS` | `256` | no |
 | `SEARCH_MIN_SCORE` | calibrated in Stage 5 (start `0.25`) | no |
 | `VIDEO_DIR` | `/data/videos` | no |

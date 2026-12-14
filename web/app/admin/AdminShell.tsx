@@ -30,6 +30,12 @@ export default function AdminShell({
             ))}
           </nav>
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{title}</h1>
+          <nav aria-label="Admin tools" className="mt-3 flex gap-4 text-sm font-semibold">
+            <Link href="/admin/courses" className="link">Courses</Link>
+            <Link href="/admin/analytics" className="link">Analytics</Link>
+            <Link href="/admin/reviews" className="link">Reviews</Link>
+            <Link href="/admin/certificates" className="link">Certificates</Link>
+          </nav>
         </div>
       </section>
       <div className="container-page py-8">{children}</div>

@@ -46,3 +46,12 @@ Replace the placeholders with names and GitHub handles before Stage 1 acceptance
 | DEP-01..04 Docker Compose | DevOps & AI | |
 | QA-05 CI | DevOps & AI | |
 | DOC-02 Proposal | All | |
+| FR-05, VID-04–05, VID-07 Playback and progress | Frontend + Backend | |
+| API-05 Batched catalog and learning queries | Backend + Data & Security | |
+| RT-01–04 Tickets, events, reconnect | Backend + Frontend + Data & Security | |
+| AI-01–07 Recommendations, retrieval and grounded answers | DevOps & AI + Backend | |
+| UI-03–05 Accessibility and assistant views | Frontend | |
+| FX-01–02 Favorites, reviews, tags, resume and analytics | Frontend + Backend + Data & Security | |
+| FX-01–02 Similar courses, certificates, video processing and lesson assistant | Frontend + Backend + DevOps & AI | |
+| SEC-13, QA-01–05 Audits and final checks | DevOps & AI + Data & Security | |
+| DOC-03–05 Architecture, demo and AI disclosure | All | |

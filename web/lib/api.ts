@@ -20,8 +20,10 @@ type ApiOptions = {
   method?: string;
   token?: string;
   json?: unknown;
+  text?: string;
   form?: URLSearchParams;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 };
 
 /** Low-level call: returns the Response, never throws on HTTP errors. */
@@ -32,6 +34,8 @@ export async function apiFetch(path: string, options: ApiOptions = {}): Promise<
   if (options.json !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(options.json);
+  } else if (options.text !== undefined) {
+    body = options.text;
   } else if (options.form) {
     body = options.form;
   }
@@ -41,6 +45,7 @@ export async function apiFetch(path: string, options: ApiOptions = {}): Promise<
       headers,
       body,
       cache: "no-store",
+      signal: options.signal,
     });
   } catch {
     // The API is unreachable: answer like the API would, so callers show a message (UI-01).
