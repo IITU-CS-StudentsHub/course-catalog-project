@@ -1,13 +1,16 @@
 """Business rules shared by REST and GraphQL (API-04). Nothing here knows about HTTP."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
+import certificate_service
 import video_storage
-from models import Course, Enrollment, Lesson, Student, User
+from models import Course, CourseEmbedding, Enrollment, Lesson, LessonProgress, Review, Student, User
 
 # Constraint name -> code. Names come from the naming_convention in db.py.
 CONSTRAINT_ERRORS = {
@@ -30,6 +33,13 @@ MESSAGES = {
     "lesson-not-found": "Lesson not found",
     "video-not-found": "This lesson has no video",
     "not-enrolled": "Enroll in the course to open this lesson",
+    "student-profile-required": "This feature requires a student account",
+    "already-favorited": "This course is already in your favorites",
+    "favorite-not-found": "This course is not in your favorites",
+    "tag-exists": "A tag with that slug or name already exists",
+    "tag-not-found": "Tag not found",
+    "already-reviewed": "You already reviewed this course",
+    "review-not-found": "Review not found",
 }
 
 
@@ -148,11 +158,19 @@ def lessons_aggregate_subqueries():
 
 def course_with_aggregates():
     lessons_count, duration = lessons_aggregate_subqueries()
-    return select(
-        Course,
-        enrolled_count_subquery().label("enrolled_count"),
-        lessons_count.label("lessons_count"),
-        duration.label("duration_seconds"),
+    ratings = (
+        select(Review.course_id, func.avg(Review.rating).label("average"), func.count().label("reviews_count"))
+        .where(Review.is_hidden.is_(False))
+        .group_by(Review.course_id)
+        .subquery()
+    )
+    return (
+        select(
+            Course, enrolled_count_subquery(), lessons_count, duration,
+            ratings.c.average, func.coalesce(ratings.c.reviews_count, 0),
+        )
+        .outerjoin(ratings, ratings.c.course_id == Course.id)
+        .options(selectinload(Course.tags))
     )
 
 
@@ -192,7 +210,11 @@ def create_course(db: Session, data: dict) -> Course:
 
 
 def update_course(db: Session, course_id: str, data: dict) -> Course:
-    course = get_course(db, course_id)
+    course = db.get(Course, course_id, with_for_update={"key_share": True})
+    if course is None:
+        raise ServiceError("course-not-found")
+    if any(getattr(course, field) != data[field] for field in ("title", "description", "level")):
+        db.execute(delete(CourseEmbedding).where(CourseEmbedding.course_id == course_id))
     for key, value in data.items():
         setattr(course, key, value)
     emit(db, "course.updated", courseId=course.id)
@@ -222,6 +244,8 @@ def enroll(db: Session, user: User, course_id: str, student_id: int | None) -> E
         student_id = user.student_id
     if not can_access_student(user, student_id):
         raise ServiceError("student-not-found")
+    # Serialize enrollment changes for the same course so each event carries its committed total.
+    db.scalar(select(Course.id).where(Course.id == course_id).with_for_update(key_share=True))
     enrollment = Enrollment(course_id=course_id, student_id=student_id)
     db.add(enrollment)
     try:
@@ -240,6 +264,10 @@ def cancel_enrollment(db: Session, user: User, enrollment_id: int) -> None:
     if enrollment is None or not can_access_student(user, enrollment.student_id):
         raise ServiceError("enrollment-not-found")
     course_id = enrollment.course_id
+    db.scalar(select(Course.id).where(Course.id == course_id).with_for_update(key_share=True))
+    enrollment = db.get(Enrollment, enrollment_id, populate_existing=True)
+    if enrollment is None:
+        raise ServiceError("enrollment-not-found")
     db.delete(enrollment)
     db.flush()
     emit(db, "enrollment.deleted", courseId=course_id, enrolled=enrolled_count(db, course_id))
@@ -264,11 +292,13 @@ def lessons_of_course(db: Session, course_id: str, include_drafts: bool) -> list
     return list(db.scalars(stmt))
 
 
-def is_enrolled(db: Session, user: User, course_id: str) -> bool:
-    if user.student_id is None:
-        return False
+def enrollment_id_for(
+    db: Session, user: User, course_id: str, *, lock: bool = False, exclusive: bool = False,
+) -> int | None:
+    if user.role != "student" or user.student_id is None:
+        return None
     stmt = select(Enrollment.id).where(Enrollment.course_id == course_id, Enrollment.student_id == user.student_id)
-    return db.scalar(stmt) is not None
+    return db.scalar(stmt.with_for_update(read=not exclusive, key_share=exclusive) if lock or exclusive else stmt)
 
 
 def get_lesson_for_admin(db: Session, lesson_id: int) -> Lesson:
@@ -287,7 +317,7 @@ def get_lesson_for(db: Session, user: User, lesson_id: int) -> Lesson:
         return lesson
     if lesson.video_status != "ready":
         raise ServiceError("lesson-not-found")  # a draft does not exist for non-admins
-    if lesson.is_preview or is_enrolled(db, user, lesson.course_id):
+    if lesson.is_preview or enrollment_id_for(db, user, lesson.course_id) is not None:
         return lesson
     raise ServiceError("not-enrolled")
 
@@ -325,14 +355,18 @@ def delete_lesson(db: Session, lesson_id: int) -> None:
         video_storage.delete(key)
 
 
-def attach_video(db: Session, lesson: Lesson, key: str, kind: str, size: int) -> Lesson:
+def attach_video(db: Session, lesson_id: int, key: str, kind: str, size: int) -> Lesson:
     """Point the lesson at a freshly written file; the old file is deleted only after the commit."""
-    old = [k for k in (lesson.video_key, lesson.poster_key) if k]
-    lesson.video_key, lesson.video_type, lesson.video_size = key, kind, size
-    lesson.poster_key = None
-    lesson.video_status = "ready"
-    emit(db, "course.updated", courseId=lesson.course_id)
     try:
+        lesson = db.get(Lesson, lesson_id, populate_existing=True, with_for_update=True)
+        if lesson is None:
+            raise ServiceError("lesson-not-found")
+        old = [k for k in (lesson.video_key, lesson.poster_key) if k]
+        lesson.video_key, lesson.video_type, lesson.video_size = key, kind, size
+        lesson.poster_key = lesson.video_codec = None
+        lesson.video_status = "processing"
+        emit(db, "lesson.video_status", courseId=lesson.course_id, lessonId=lesson.id, status="processing")
+        emit(db, "course.updated", courseId=lesson.course_id)
         commit(db)
     except Exception:
         video_storage.delete(key)  # no orphan file when the DB write fails
@@ -341,3 +375,84 @@ def attach_video(db: Session, lesson: Lesson, key: str, kind: str, size: int) ->
         if k != key:
             video_storage.delete(k)
     return lesson
+
+
+# --- lesson progress (VID-05) ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CourseProgress:
+    completed_lesson_ids: list[int]
+    completed_lessons: int
+    total_lessons: int
+    percent: int
+    next_lesson_id: int | None
+
+
+def summarize_progress(lesson_ids: list[int], completed: set[int]) -> CourseProgress:
+    done = [lesson_id for lesson_id in lesson_ids if lesson_id in completed]
+    total = len(lesson_ids)
+    next_lesson = next((lesson_id for lesson_id in lesson_ids if lesson_id not in completed), None)
+    return CourseProgress(done, len(done), total, len(done) * 100 // total if total else 0, next_lesson)
+
+
+def enrolled_course_progress(db: Session, course_id: str, student_id: int) -> CourseProgress:
+    stmt = (
+        select(Lesson.id, LessonProgress.completed_at)
+        .outerjoin(
+            LessonProgress,
+            (LessonProgress.lesson_id == Lesson.id) & (LessonProgress.student_id == student_id),
+        )
+        .where(Lesson.course_id == course_id, Lesson.video_status == "ready")
+        .order_by(Lesson.position, Lesson.id)
+    )
+    rows = db.execute(stmt).all()
+    return summarize_progress([row.id for row in rows], {row.id for row in rows if row.completed_at is not None})
+
+
+def course_progress(db: Session, user: User, course_id: str) -> CourseProgress:
+    get_course(db, course_id)
+    if user.student_id is None or enrollment_id_for(db, user, course_id) is None:
+        return CourseProgress([], 0, 0, 0, None)
+    return enrolled_course_progress(db, course_id, user.student_id)
+
+
+def update_lesson_progress(db: Session, user: User, lesson_id: int, completed: bool) -> CourseProgress:
+    if user.role != "student" or user.student_id is None:
+        raise ServiceError("not-enrolled")
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None or not lesson.has_video:
+        raise ServiceError("lesson-not-found")
+    course_id, student_id = lesson.course_id, user.student_id
+    if enrollment_id_for(db, user, course_id, exclusive=True) is None:
+        raise ServiceError("not-enrolled")
+
+    # The enrollment lock orders cancellation against progress writes. Lock the lesson too
+    # so its deletion cannot cascade through the mark while this transaction is updating it.
+    ready = db.scalar(
+        select(Lesson.id)
+        .where(Lesson.id == lesson_id, Lesson.video_status == "ready")
+        .with_for_update(read=True)
+    )
+    if ready is None:
+        raise ServiceError("lesson-not-found")
+
+    if completed:
+        stmt = insert(LessonProgress).values(student_id=student_id, lesson_id=lesson_id, completed_at=func.now())
+        db.execute(stmt.on_conflict_do_update(
+            index_elements=[LessonProgress.student_id, LessonProgress.lesson_id],
+            set_={"completed_at": stmt.excluded.completed_at},
+            where=LessonProgress.completed_at.is_(None),
+        ))
+    else:
+        # Clearing completion keeps the existing resume position and is safe to repeat.
+        db.execute(update(LessonProgress).where(
+            LessonProgress.student_id == student_id,
+            LessonProgress.lesson_id == lesson_id,
+            LessonProgress.completed_at.is_not(None),
+        ).values(completed_at=None, updated_at=LessonProgress.updated_at))
+    progress = enrolled_course_progress(db, course_id, student_id)
+    if completed and progress.percent == 100:
+        certificate_service.issue(db, student_id, course_id)
+    commit(db)
+    return progress

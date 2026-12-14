@@ -3,7 +3,7 @@
 import sys
 from typing import Literal
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The placeholder from .env.example: accepted locally, refused in production (SEC-10).
@@ -26,6 +26,14 @@ class Settings(BaseSettings):
 
     video_dir: str = "/data/videos"
     max_video_mb: int = Field(default=50, ge=1, le=2048)
+    ai_mode: Literal["mock", "live"] = "mock"
+    openai_api_key: SecretStr | None = Field(default=None, repr=False)
+    openai_model: str = "gpt-6-luna"
+    openai_embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = Field(default=256, ge=1, le=16_000)
+    search_min_score: float = Field(default=0.25, ge=0, le=1)
+    video_process_timeout_seconds: int = Field(default=60, ge=1)
+    transcript_max_kb: int = Field(default=200, ge=1)
 
     @property
     def is_production(self) -> bool:

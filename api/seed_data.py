@@ -3,6 +3,7 @@
 Run any number of times: existing rows are kept, nothing is duplicated.
 """
 
+import asyncio
 import logging
 import shutil
 import uuid
@@ -13,12 +14,14 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+import transcripts
 import video_storage
 from config import settings
 from db import SessionLocal
 from logs import setup_logging
-from models import Course, Enrollment, Lesson, LessonProgress, Student, User
+from models import Course, CourseTag, Enrollment, Favorite, Lesson, LessonProgress, Review, Student, Tag, User
 from security import password_hash
+from video_processing import Metadata, inspect
 
 log = logging.getLogger("seed")
 
@@ -128,28 +131,92 @@ LESSONS = {
 # (student e-mail, course id, completed lesson positions, resume position in seconds)
 PROGRESS = [("aigerim@example.com", "modern-frontend", [1, 2], 3)]
 
+DEMO_TAGS = {
+    "web": ("Web development", ["modern-frontend", "backend-fastapi", "api-design", "web-security"]),
+    "python": ("Python", ["backend-fastapi", "python-basics", "ai-integration", "machine-learning"]),
+    "data": ("Data", ["databases-postgresql", "data-structures", "machine-learning", "ai-integration"]),
+    "infrastructure": ("Infrastructure", ["devops-docker", "distributed-systems", "cloud-computing"]),
+    "design": ("Design", ["modern-frontend", "ux-design", "mobile-development"]),
+}
+
+
+def seed_feature_reads(db: Session, student_ids: dict[str, int]) -> None:
+    # The demo review remains even when moderated, so startup doesn't restore
+    # favorites and tags that someone removed through the application.
+    seeded_review = db.scalar(select(Review.id).where(
+        Review.student_id == student_ids["aigerim@example.com"], Review.course_id == "modern-frontend",
+    ))
+    if seeded_review is not None:
+        return
+    db.execute(insert(Tag).values([
+        {"slug": slug, "name": name} for slug, (name, _) in DEMO_TAGS.items()
+    ]).on_conflict_do_nothing())
+    tags = dict(db.execute(select(Tag.slug, Tag.id).where(Tag.slug.in_(DEMO_TAGS))).all())
+    db.execute(insert(CourseTag).values([
+        {"course_id": course, "tag_id": tags[slug]}
+        for slug, (_, courses) in DEMO_TAGS.items()
+        if slug in tags
+        for course in courses
+    ]).on_conflict_do_nothing())
+    db.execute(insert(Favorite).values(
+        student_id=student_ids["aigerim@example.com"], course_id="modern-frontend",
+    ).on_conflict_do_nothing())
+    db.execute(insert(Review).values([
+        {"student_id": student_ids["aigerim@example.com"], "course_id": "modern-frontend",
+         "rating": 5, "comment": "The lesson on server and client components made the distinction clear."},
+        {"student_id": student_ids["daniyar@example.com"], "course_id": "backend-fastapi",
+         "rating": 4, "comment": "The examples made validation errors easier to understand."},
+    ]).on_conflict_do_nothing(index_elements=["student_id", "course_id"]))
+
 
 def seed_lessons(db: Session, student_ids: dict[str, int]) -> int:
     """Lessons with deterministic file names, so a second run copies nothing and inserts nothing."""
     created_files = 0
+    posters: dict[str, tuple[Path, Metadata]] = {}
     for course_id, lessons in LESSONS.items():
         for position, (title, description, preview) in enumerate(lessons, start=1):
             kind = "webm" if (course_id, position) == ("ai-integration", 5) else "mp4"
             key = f"{uuid.uuid5(SEED_NAMESPACE, f'{course_id}/{position}').hex}.{kind}"
+            existing = db.scalar(select(Lesson).where(
+                Lesson.course_id == course_id, Lesson.position == position, Lesson.title == title,
+            ).limit(1))
+            if existing and existing.video_key != key:
+                continue
             source = SEED_DIR / f"sample.{kind}"
             target = video_storage.path_for(key)
             if not target.exists():
                 shutil.copyfile(source, target)
                 created_files += 1
+            poster_key = f"{key.rsplit('.', 1)[0]}.jpg"
+            poster = video_storage.path_for(poster_key)
+            metadata = None
+            if not poster.exists():
+                try:
+                    cached = posters.get(kind)
+                    if cached:
+                        previous, metadata = cached
+                        shutil.copyfile(previous, poster)
+                    else:
+                        metadata = asyncio.run(inspect(target, kind, poster))
+                        posters[kind] = (poster, metadata)
+                except (OSError, ValueError, TimeoutError):
+                    poster.unlink(missing_ok=True)
+                    log.warning("demo poster could not be generated")
             db.execute(
                 insert(Lesson)
                 .values(
                     course_id=course_id, position=position, title=title, description=description,
-                    duration_seconds=5, is_preview=preview, video_key=key, video_type=kind,
+                    duration_seconds=metadata.duration if metadata else 5, is_preview=preview, video_key=key, video_type=kind,
                     video_size=source.stat().st_size, video_status="ready",
+                    poster_key=poster_key if poster.exists() else None, video_codec=metadata.codec if metadata else None,
                 )
                 .on_conflict_do_nothing(index_elements=["video_key"])
             )
+            if existing and poster.exists() and not existing.poster_key:
+                existing.poster_key = poster_key
+                if metadata:
+                    existing.video_codec = metadata.codec
+                    existing.duration_seconds = metadata.duration
     db.flush()
     for email, course_id, completed, resume in PROGRESS:
         lessons = db.scalars(select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.position)).all()
@@ -200,7 +267,16 @@ def seed_demo(db: Session) -> None:
         .on_conflict_do_nothing(index_elements=["course_id", "student_id"])
     )
     copied = seed_lessons(db, student_ids)
+    seed_feature_reads(db, student_ids)
     db.commit()
+    if settings.ai_mode == "mock":
+        sample_lesson = db.scalar(select(Lesson).where(
+            Lesson.course_id == "modern-frontend", Lesson.position == 1,
+        ).order_by(Lesson.id).limit(1))
+        if sample_lesson and sample_lesson.transcript_text is None:
+            transcript = (SEED_DIR / "frontend-intro.vtt").read_text(encoding="utf-8")
+            cues = transcripts.chunks(transcript)
+            transcripts.replace(db, sample_lesson.id, transcript, cues, asyncio.run(transcripts.create_vectors(cues)))
     lessons = sum(len(v) for v in LESSONS.values())
     log.info(
         "demo data ready: %d courses, %d students, %d accounts, %d lessons (%d video files copied)",

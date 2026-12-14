@@ -21,6 +21,7 @@ Email = Annotated[str, Field(max_length=254), AfterValidator(_normalize_email)]
 
 Level = Literal["beginner", "intermediate", "advanced"]
 SortOrder = Literal["popular", "title"]
+TagSlug = Annotated[str, Field(max_length=40, pattern=COURSE_ID_PATTERN)]
 
 
 class CamelModel(BaseModel):
@@ -41,6 +42,11 @@ class CamelInput(CamelModel):
 # --- courses -----------------------------------------------------------------
 
 
+class CourseTagOut(CamelModel):
+    slug: str
+    name: str
+
+
 class CourseOut(CamelModel):
     id: str
     title: str
@@ -52,6 +58,9 @@ class CourseOut(CamelModel):
     enrolled_count: int = 0
     lessons_count: int = 0
     duration_seconds: int = 0
+    average_rating: float | None = None
+    reviews_count: int = 0
+    tags: list[CourseTagOut] = Field(default_factory=list)
 
 
 class CourseUpdate(CamelInput):
@@ -93,6 +102,10 @@ class LessonIn(CamelInput):
         return value
 
 
+class LessonUpdate(LessonIn):
+    duration_seconds: int | None = Field(default=None, ge=1, le=21600)
+
+
 class LessonPublic(CamelModel):
     """What guests and students see in a course's lesson list (Table 5.1)."""
 
@@ -101,6 +114,7 @@ class LessonPublic(CamelModel):
     title: str
     duration_seconds: int
     is_preview: bool
+    has_poster: bool
 
 
 class LessonAdmin(LessonPublic):
@@ -112,16 +126,23 @@ class LessonAdmin(LessonPublic):
     video_status: str
 
 
-class LessonDetail(CamelModel):
-    id: int
+class LessonDetail(LessonPublic):
     course_id: str
-    position: int
-    title: str
     description: str
-    duration_seconds: int
-    is_preview: bool
     has_video: bool
     video_type: str | None
+
+
+class LessonProgressIn(CamelInput):
+    completed: bool = Field(strict=True)
+
+
+class CourseProgressOut(CamelModel):
+    completed_lesson_ids: list[int]
+    completed_lessons: int
+    total_lessons: int
+    percent: int
+    next_lesson_id: int | None
 
 
 class CourseStats(CamelModel):

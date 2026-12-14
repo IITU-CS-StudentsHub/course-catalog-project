@@ -53,3 +53,4 @@ class SlidingWindowLimiter:
 
 # SEC-03: at most 5 failed sign-ins per 15 minutes per e-mail.
 login_failures = SlidingWindowLimiter(limit=5, window_seconds=15 * 60)
+ai_requests = SlidingWindowLimiter(limit=10, window_seconds=60)

@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -12,6 +13,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from config import settings
 from db import Base
 
 COURSE_ID_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
@@ -44,6 +46,7 @@ class Course(Base):
     enrollments: Mapped[list["Enrollment"]] = relationship(
         back_populates="course", passive_deletes=True
     )
+    tags: Mapped[list["Tag"]] = relationship(secondary="course_tags", order_by="Tag.name", viewonly=True)
 
 
 class Student(Base):
@@ -114,6 +117,7 @@ class Lesson(Base):
             "video_status IN ('draft', 'processing', 'ready', 'failed')", name="video_status"
         ),
         CheckConstraint("video_status <> 'ready' OR video_key IS NOT NULL", name="ready_has_video"),
+        CheckConstraint(f"octet_length(transcript_text) <= {settings.transcript_max_kb * 1024}", name="transcript_size"),
         Index(None, "course_id", "position", "id"),
         UniqueConstraint("video_key"),
     )
@@ -131,6 +135,7 @@ class Lesson(Base):
     video_status: Mapped[str] = mapped_column(server_default=text("'draft'"))
     video_codec: Mapped[str | None]
     poster_key: Mapped[str | None]
+    transcript_text: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
@@ -138,6 +143,103 @@ class Lesson(Base):
     def has_video(self) -> bool:
         return self.video_status == "ready"
 
+    @property
+    def has_poster(self) -> bool:
+        return self.has_video and self.poster_key is not None
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+
+    student_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("students.id", ondelete="CASCADE"), primary_key=True,
+    )
+    course_id: Mapped[str] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True, index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Review(Base):
+    __tablename__ = "reviews"
+    __table_args__ = (
+        UniqueConstraint("student_id", "course_id"),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="rating"),
+        CheckConstraint("char_length(comment) <= 1000", name="comment_length"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    student_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("students.id", ondelete="CASCADE"))
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    rating: Mapped[int]
+    comment: Mapped[str]
+    is_hidden: Mapped[bool] = mapped_column(server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class Tag(Base):
+    __tablename__ = "tags"
+    __table_args__ = (
+        CheckConstraint(f"slug ~ '{COURSE_ID_PATTERN}' AND char_length(slug) <= 40", name="slug"),
+        CheckConstraint("char_length(name) BETWEEN 2 AND 40", name="name"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    slug: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str] = mapped_column(unique=True)
+
+
+class CourseTag(Base):
+    __tablename__ = "course_tags"
+
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True,
+    )
+
+
+class Certificate(Base):
+    __tablename__ = "certificates"
+    __table_args__ = (UniqueConstraint("student_id", "course_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    code: Mapped[str] = mapped_column(unique=True)
+    student_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("students.id", ondelete="CASCADE"))
+    course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), index=True)
+    student_name: Mapped[str]
+    course_title: Mapped[str]
+    issued_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    revoked_at: Mapped[datetime | None]
+
+
+class CourseEmbedding(Base):
+    __tablename__ = "course_embeddings"
+
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str]
+    content_hash: Mapped[str]
+    embedding: Mapped[list[float]] = mapped_column(Vector(settings.embedding_dimensions))
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class LessonTranscriptChunk(Base):
+    __tablename__ = "lesson_transcript_chunks"
+    __table_args__ = (
+        UniqueConstraint("lesson_id", "chunk_index"),
+        CheckConstraint("chunk_index >= 0", name="chunk_index"),
+        CheckConstraint("start_seconds >= 0 AND end_seconds >= start_seconds", name="timecodes"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    lesson_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("lessons.id", ondelete="CASCADE"))
+    chunk_index: Mapped[int]
+    start_seconds: Mapped[int]
+    end_seconds: Mapped[int]
+    content: Mapped[str]
+    model: Mapped[str]
+    content_hash: Mapped[str]
+    embedding: Mapped[list[float]] = mapped_column(Vector(settings.embedding_dimensions))
 
 class LessonProgress(Base):
     """Completion mark and the resume position of a student in a lesson (VID-05)."""
