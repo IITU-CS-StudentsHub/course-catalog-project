@@ -111,7 +111,7 @@ def normalize_email(email: str) -> str:
 
 
 def register_student(db: Session, email: str, name: str, password_hash: str) -> User:
-    """One transaction: the student profile and the user (FR-03). No orphans on failure."""
+    """Create the student and user in the transaction that starts their session."""
     email = normalize_email(email)
     student = Student(name=name.strip(), email=email)
     db.add(student)
@@ -123,7 +123,6 @@ def register_student(db: Session, email: str, name: str, password_hash: str) -> 
     except IntegrityError:
         db.rollback()
         raise ServiceError("email-taken") from None
-    commit(db)
     return user
 
 

@@ -1,12 +1,10 @@
 import type { NextRequest } from "next/server";
 import { apiFetch } from "@/lib/api";
-import { checkOrigin, requireToken, routeProblem } from "@/lib/route-guard";
+import { requireToken, routeProblem } from "@/lib/route-guard";
 
 export async function PUT(request: NextRequest, context: RouteContext<"/api/lessons/[id]/position">) {
-  const token = requireToken(request);
+  const token = await requireToken(request);
   if (token instanceof Response) return token;
-  const refused = checkOrigin(request);
-  if (refused) return refused;
 
   const { id } = await context.params;
   if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id))) {

@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { API_URL, apiFetch } from "@/lib/api";
-import { checkOrigin, requireToken, routeProblem } from "@/lib/route-guard";
+import { requireToken, routeProblem } from "@/lib/route-guard";
 
 // This route is excluded from proxy.ts (matcher skips /api/), so Next.js never buffers or truncates
 // the body: the file goes to the API as a stream (VID-06). The JWT stays on the server.
@@ -14,7 +14,7 @@ function lessonId(raw: string): string | null {
 }
 
 export async function GET(request: NextRequest, ctx: RouteContext<"/api/lessons/[id]/video">) {
-  const token = requireToken(request);
+  const token = await requireToken(request);
   if (token instanceof Response) return token;
 
   const id = lessonId((await ctx.params).id);
@@ -33,10 +33,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/lessons/
 }
 
 export async function PUT(request: NextRequest, ctx: RouteContext<"/api/lessons/[id]/video">) {
-  const token = requireToken(request);
+  const token = await requireToken(request);
   if (token instanceof Response) return token;
-  const refused = checkOrigin(request);
-  if (refused) return refused;
 
   const id = lessonId((await ctx.params).id);
   if (!id || !request.body) {

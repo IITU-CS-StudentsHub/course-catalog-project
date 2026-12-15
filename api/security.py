@@ -1,6 +1,6 @@
 """Passwords and tokens: no HTTP, only cryptography (SEC-02)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import jwt
 from pwdlib import PasswordHash
@@ -19,19 +19,19 @@ def token_lifetime_seconds() -> int:
     return settings.access_token_minutes * 60
 
 
-def create_access_token(user_id: int) -> str:
-    now = datetime.now(UTC)
+def create_access_token(user_id: int, session_id: int, expires_at: datetime) -> str:
     claims = {
         "sub": str(user_id),
+        "sid": session_id,
         "iss": ISSUER,
-        "iat": now,
-        "exp": now + timedelta(seconds=token_lifetime_seconds()),
+        "iat": datetime.now(UTC),
+        "exp": expires_at,
     }
     return jwt.encode(claims, settings.secret_key, algorithm=ALGORITHM)
 
 
-def read_access_token(token: str) -> int:
-    """Returns the user id or raises jwt.InvalidTokenError."""
+def read_access_token(token: str) -> tuple[int, int | None]:
+    """Read the user and session IDs. Existing tokens have no session ID."""
     claims = jwt.decode(
         token,
         settings.secret_key,
@@ -40,6 +40,6 @@ def read_access_token(token: str) -> int:
         options={"require": ["exp", "sub", "iss"]},
     )
     try:
-        return int(claims["sub"])
+        return int(claims["sub"]), int(claims["sid"]) if "sid" in claims else None
     except (TypeError, ValueError):
-        raise jwt.InvalidTokenError("sub is not a user id") from None
+        raise jwt.InvalidTokenError("Invalid user or session id") from None

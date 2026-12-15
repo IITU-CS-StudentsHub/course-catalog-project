@@ -220,6 +220,11 @@ class Token(BaseModel):
     expires_in: int
 
 
+class SessionToken(Token):
+    refresh_token: str
+    refresh_expires_in: int
+
+
 class UserOut(CamelModel):
     id: int
     email: str

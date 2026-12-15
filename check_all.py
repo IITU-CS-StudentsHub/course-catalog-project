@@ -253,6 +253,50 @@ def check_registration_and_login() -> dict:
     return {"alice": token_a, "bob": token_b}
 
 
+def check_refresh_sessions() -> None:
+    section("Session refresh and sign-out")
+    registered, access = register("refresh")
+    refresh = registered.json()["refresh_token"]
+    check("sign-in returns a refresh token with a fixed lifetime and no-store caching",
+          registered.json()["refresh_expires_in"] == 12 * 60 * 60
+          and registered.headers.get("cache-control") == "no-store")
+    res = api.post("/auth/refresh", headers=bearer(access))
+    check("an access token cannot refresh a session", is_problem(res, 401), fact(res))
+    res = api.get("/me", headers=bearer(refresh))
+    check("a refresh token cannot be used as an access token", is_problem(res, 401), fact(res))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(api.post, "/auth/refresh", headers=bearer(refresh)) for _ in range(2)]
+        responses = [request.result() for request in requests]
+    check("parallel refreshes keep both requests signed in to the same account",
+          all(r.status_code == 200 and me(r.json()["access_token"])["email"] == email("refresh")
+              and r.headers.get("cache-control") == "no-store" for r in responses))
+
+    cookie = {"Cookie": f"session=expired; session_refresh={refresh}"}
+    with httpx.Client(base_url=WEB_URL, timeout=30) as browser:
+        res = browser.get("/my-courses", headers=cookie)
+        check("a protected page renews an unusable access cookie and renders without sign-in",
+              res.status_code == 200 and "Welcome back," in res.text and res.cookies.get("session") is not None,
+              fact(res))
+        res = browser.post("/api/ws/ticket", headers={**cookie, "Origin": EVIL_ORIGIN})
+        check("route handlers refuse a foreign Origin with a refresh cookie", is_problem(res, 403)
+              and res.cookies.get("session") is None, fact(res))
+        res = browser.post("/api/ws/ticket", headers={**cookie, "Origin": FRONTEND_ORIGIN})
+        check("the ticket handler renews before issuing a ticket", res.status_code == 200
+              and res.cookies.get("session") is not None and "ticket" in res.json(), fact(res))
+
+    other = login(email("refresh"), PASSWORD).json()
+    res = api.post("/auth/logout", headers=bearer(refresh))
+    check("logout ends the selected session", res.status_code == 204, fact(res))
+    res = api.post("/auth/refresh", headers=bearer(refresh))
+    check("a signed-out session cannot refresh", is_problem(res, 401), fact(res))
+    res = api.get("/me", headers=bearer(responses[0].json()["access_token"]))
+    check("logout also invalidates outstanding access tokens for that session", is_problem(res, 401), fact(res))
+    res = api.get("/me", headers=bearer(other["access_token"]))
+    check("logout leaves other sessions for the same account active", res.status_code == 200, fact(res))
+    api.post("/auth/logout", headers=bearer(other["refresh_token"])).raise_for_status()
+
+
 def check_catalog() -> None:
     section("Catalog parameters (FR-01, API-02, SEC-04, SEC-08)")
     for query, field in (("level=x", "level"), ("sort=x", "sort"), ("page_size=101", "page_size"),
@@ -1164,6 +1208,7 @@ def main() -> int:
         check_health_and_headers()
         check_openapi_matrix()
         users = check_registration_and_login()
+        check_refresh_sessions()
         check_catalog()
         check_problem_details()
         check_permissions(admin, users)

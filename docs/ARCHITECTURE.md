@@ -35,6 +35,8 @@ Student features use the student profile linked to the signed-in account. An adm
 | `GET /health` | all | 200 | 503 |
 | `POST /auth/register` | all | 201 | 409 `email-taken`, 422 |
 | `POST /auth/login` | all | 200 | 401 (one answer for any refusal), 422, 429 `rate-limited` |
+| `POST /auth/refresh` | active refresh bearer | 200 with new access token | — |
+| `POST /auth/logout` | refresh bearer | 204, revokes the associated session and its access tokens | — |
 | `GET /me` | signed-in | 200 | — |
 | `GET /courses` (`is_elective`, `level`, `q` 2–100 chars, `sort`, `page`, `page_size`), `GET /courses/{id}` | all | 200 | 404 `course-not-found`, 422 |
 | `GET /courses/{id}/like` | signed-in | 200 with the account's like status | 404 |
@@ -120,9 +122,11 @@ The advisor ranks the local catalog with deterministic term overlap and hashed v
 
 ## 3. Known limitations
 
-These are out of scope by the specification (§2): e-mail confirmation, password recovery and 2FA; refresh tokens and token revocation (a token lives 15 minutes); several API instances (see ADR-2); payments, e-mail, translations and a mobile app.
+These are out of scope by the specification (§2): e-mail confirmation, password recovery and 2FA; several API instances (see ADR-2); payments, e-mail, translations and a mobile app.
 
 The migration to account-level likes preserves existing course totals. The previous counter stored only the total, so the account restriction applies to likes recorded after the migration.
+
+Access tokens last 15 minutes by default. Each sign-in opens a 12-hour session with a separate opaque refresh token. PostgreSQL stores the refresh token hash, and Next.js keeps both credentials in Secure, HttpOnly cookies. Refreshing replaces the access token and keeps the session's original expiry. Signing out revokes that session, including its issued access tokens. Sessions created before this change gain refresh support at the next sign-in.
 
 ## 4. Decisions
 
