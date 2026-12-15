@@ -288,8 +288,8 @@ def bootstrap_admin(db: Session) -> None:
     if not settings.admin_email or not settings.admin_password:
         log.warning("ADMIN_EMAIL / ADMIN_PASSWORD are not set: no administrator was created")
         return
-    if not 15 <= len(settings.admin_password) <= 128:
-        raise SystemExit("ADMIN_PASSWORD must be 15-128 characters")
+    if not 8 <= len(settings.admin_password) <= 128:
+        raise SystemExit("ADMIN_PASSWORD must be 8-128 characters")
     email = settings.admin_email.strip().lower()
     if db.scalar(select(User.id).where(User.email == email)) is None:
         db.add(User(email=email, role="admin", password_hash=password_hash.hash(settings.admin_password)))
