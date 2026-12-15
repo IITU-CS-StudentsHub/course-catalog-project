@@ -5,6 +5,7 @@ import { apiFetch, fieldErrors, readProblem } from "@/lib/api";
 import { safeNext } from "@/lib/safe-next";
 import { saveSession } from "@/lib/session";
 import type { SessionToken } from "@/lib/auth-tokens";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./password-policy";
 
 export type RegisterState =
   | {
@@ -18,8 +19,9 @@ function validate(email: string, name: string, password: string): Record<string,
   const errors: Record<string, string> = {};
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "Enter a valid e-mail address";
   if (name.trim().length < 2) errors.name = "Name must have at least 2 characters";
-  if (password.length < 15) errors.password = "Password must be at least 15 characters";
-  if (password.length > 128) errors.password = "Password must be at most 128 characters";
+  const passwordLength = [...password].length;
+  if (passwordLength < MIN_PASSWORD_LENGTH) errors.password = `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+  if (passwordLength > MAX_PASSWORD_LENGTH) errors.password = `Password must be at most ${MAX_PASSWORD_LENGTH} characters`;
   return errors;
 }
 

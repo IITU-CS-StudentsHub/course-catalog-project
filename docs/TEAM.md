@@ -21,7 +21,7 @@ Replace the placeholders with names and GitHub handles before Stage 1 acceptance
 | API-02 List bounds, `X-Total-Count` | Backend | |
 | API-04 `services.py` shared by REST and GraphQL | Backend | |
 | SEC-01 Permissions per Table 5.1 | Data & Security | |
-| SEC-02 Argon2id, password 15–128 | Data & Security | |
+| SEC-02 Argon2id, password 8–128 | Data & Security | |
 | SEC-03 Timing parity, 5 failures / 15 min | Data & Security | |
 | SEC-04 SQL injection | Backend | |
 | SEC-05 XSS | Frontend | |

@@ -218,7 +218,7 @@ def check_registration_and_login() -> dict:
     res = api.post("/auth/register", json={"email": email("alice").upper(), "name": "Upper", "password": PASSWORD})
     check("the same e-mail in another case → 409 email-taken", is_problem(res, 409, "email-taken"), fact(res))
 
-    for length, expected in ((14, 422), (15, 201), (129, 422)):
+    for length, expected in ((7, 422), (8, 201), (128, 201), (129, 422)):
         res = api.post("/auth/register", json={"email": email(f"pw{length}"), "name": "Len Check", "password": "x" * length})
         check(f"password of {length} characters → {expected}", res.status_code == expected, fact(res))
     res = api.post("/auth/register", json={"email": email("short"), "name": "A", "password": PASSWORD})

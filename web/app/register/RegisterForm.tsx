@@ -3,6 +3,9 @@
 import { useActionState } from "react";
 import { Field, inputClass, SubmitButton } from "@/components/form";
 import { register } from "./actions";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./password-policy";
+
+const passwordRange = `${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters.`;
 
 export default function RegisterForm({ next }: { next: string }) {
   const [state, action, pending] = useActionState(register, undefined);
@@ -38,15 +41,15 @@ export default function RegisterForm({ next }: { next: string }) {
           className={inputClass}
         />
       </Field>
-      <Field id="password" label="Password" error={errors.password} hint="15 to 128 characters. A long passphrase works well.">
+      <Field id="password" label="Password" error={errors.password} hint={`${passwordRange} A long passphrase works well.`}>
         <input
           id="password"
           name="password"
           type="password"
           autoComplete="new-password"
           required
-          minLength={15}
-          maxLength={128}
+          pattern={`[\\s\\S]{${MIN_PASSWORD_LENGTH},${MAX_PASSWORD_LENGTH}}`}
+          title={passwordRange}
           aria-invalid={Boolean(errors.password)}
           aria-describedby={errors.password ? "password-error" : "password-hint"}
           className={inputClass}
