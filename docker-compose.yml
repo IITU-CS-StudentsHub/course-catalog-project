@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       # PostgreSQL 18 images keep data under /var/lib/postgresql/<version>/...
       - pgdata:/var/lib/postgresql
@@ -18,7 +18,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    # The database port is not published: only the api service reaches it (DEP-04).
+    # Local database clients use loopback. The production overlay removes the host port.
     restart: unless-stopped
 
   api:

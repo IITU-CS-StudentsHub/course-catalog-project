@@ -4,11 +4,11 @@
 
 A university course catalog: guests browse courses, students register, enroll and track progress through video lessons, and administrators manage courses and upload lesson videos. Next.js 16 (App Router) fronts a FastAPI REST and GraphQL API with WebSocket updates and a PostgreSQL 18 database, all in Docker Compose.
 
-> **Status:** Stage 5 includes recommendations, semantic search, sourced catalog and lesson answers, video processing, and PDF certificates. Public deployment and the defense are the remaining stage. See the [implementation plan](docs/IMPLEMENTATION_PLAN.md) and [demo script](docs/DEMO.md).
+> **Status:** The repository includes a production Compose configuration for a VPS with an existing Nginx Proxy Manager instance. See the [deployment guide](docs/DEPLOYMENT.md), [implementation plan](docs/IMPLEMENTATION_PLAN.md), and [demo script](docs/DEMO.md).
 
 ## Quick start
 
-Requirements: Docker with Compose v2. Ports 3000 and 8000 must be free.
+Requirements are Docker with Compose and free local ports 3000, 8000, and 5432.
 
 ```bash
 git clone https://github.com/IITU-CS-StudentsHub/course-catalog-project.git && cd course-catalog-project
@@ -93,7 +93,7 @@ Run `docker compose exec -T api python reindex.py` after switching embedding mod
 
 ## Public deployment
 
-Week 15 (`DEP-05`): the HTTPS address will be added here. Deployment instructions: `docs/DEPLOYMENT.md` (Stage 6).
+The [VPS deployment guide](docs/DEPLOYMENT.md) covers HTTPS, production settings, startup checks, and persistent data. Add the public HTTPS address here after deployment (DEP-05).
 
 ## Documentation
 
