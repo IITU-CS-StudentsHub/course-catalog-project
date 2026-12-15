@@ -93,6 +93,15 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class CourseLike(Base):
+    __tablename__ = "course_likes"
+
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True,
+    )
+
+
 VIDEO_TYPES = ("mp4", "webm")
 VIDEO_STATUSES = ("draft", "processing", "ready", "failed")
 

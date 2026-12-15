@@ -17,6 +17,7 @@ import re
 import secrets
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -346,8 +347,21 @@ def check_permissions(admin: str, users: dict) -> None:
     check("the course shows enrolledCount = 1", res.json().get("enrolledCount") == 1, res.json().get("enrolledCount"))
 
     before = api.get(f"/courses/{course}").json()["likes"]
-    res = api.post(f"/courses/{course}/like", headers=bearer(bob))
+    like_path = f"/courses/{course}/like"
+    res = api.get(like_path, headers=bearer(bob))
+    check("account with no course like sees liked: false", res.status_code == 200 and res.json() == {"liked": False})
+    res = api.post(like_path, headers=bearer(bob))
     check("a signed-in like → 200 and likes + 1", res.status_code == 200 and res.json().get("likes") == before + 1, fact(res))
+    body = gql("mutation($c: ID!) { likeCourse(id: $c) { course { likes } } }", bob, {"c": course})
+    check("a repeated like from the same account through GraphQL keeps the total",
+          (body.get("data") or {}).get("likeCourse", {}).get("course") == {"likes": before + 1}, body)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(api.post, like_path, headers=bearer(alice)) for _ in range(2)]
+        simultaneous = [call.result() for call in calls]
+    check("two concurrent likes from a second account increment the total once",
+          all(res.status_code == 200 and res.json()["likes"] == before + 2 for res in simultaneous))
+    res = api.get(like_path, headers=bearer(alice))
+    check("the account's like stays set on a subsequent request", res.status_code == 200 and res.json() == {"liked": True})
 
     res = api.delete(f"/enrollments/{enrollment_id}", headers=bearer(bob))
     check("cancelling someone else's enrollment → 404 enrollment-not-found", is_problem(res, 404, "enrollment-not-found"), fact(res))
@@ -800,6 +814,14 @@ def check_realtime(admin: str, users: dict) -> None:
             received = [json.loads(conn.recv(timeout=2)) for conn in (first, second)]
             check(f"{event} reaches both connections without personal data", received == [expected, expected], received)
         enrollment = res.json()["id"]
+        res = api.post(f"/courses/{course}/like", headers=bearer(alice))
+        try:
+            second.recv(timeout=0.25)
+            no_event = False
+        except TimeoutError:
+            no_event = True
+        check("retrying the same like does not send a second event",
+              res.status_code == 200 and res.json().get("likes") == 1 and no_event, fact(res))
         res = api.delete(f"/courses/{course}", headers=bearer(admin))
         try:
             second.recv(timeout=0.25)

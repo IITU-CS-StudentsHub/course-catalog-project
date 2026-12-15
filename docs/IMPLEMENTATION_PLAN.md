@@ -415,7 +415,7 @@ Rules: only `httpx` + `websockets`; `API_URL`/`WEB_URL` env (defaults `http://lo
 
 1. Architecture diagram (§1.1) and ER diagram (§3).
 2. Permissions: Tables 4.1–4.5 incl. FX routes and the **modified rules** R2, R3, R7, R10, R11.
-3. Known limitations (spec §2 out of scope + R9 revocation, single-instance stores, no transcoding, likes not unique per user).
+3. Known limitations (spec §2 out of scope + R9 revocation, single-instance stores, no transcoding, historical likes stored only as totals).
 4. ADRs — *what we chose / why / what we rejected*:
    - **ADR-1** 404 vs 403 for foreign objects (anti-IDOR/enumeration; GraphQL `GraphQLError`; R6).
    - **ADR-2** Login rate-limit storage: in-memory per email; with 2 instances the limit becomes 5 × N and resets on restart; fix = Postgres table or Redis `INCR`+TTL; per-email-only limit enables targeted lockout (DoS) and misses password spraying → add per-IP limit in a real system.

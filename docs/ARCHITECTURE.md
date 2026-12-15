@@ -37,7 +37,8 @@ Student features use the student profile linked to the signed-in account. An adm
 | `POST /auth/login` | all | 200 | 401 (one answer for any refusal), 422, 429 `rate-limited` |
 | `GET /me` | signed-in | 200 | — |
 | `GET /courses` (`is_elective`, `level`, `q` 2–100 chars, `sort`, `page`, `page_size`), `GET /courses/{id}` | all | 200 | 404 `course-not-found`, 422 |
-| `POST /courses/{id}/like` | signed-in | 200 | 404 |
+| `GET /courses/{id}/like` | signed-in | 200 with the account's like status | 404 |
+| `POST /courses/{id}/like` | signed-in | 200 with the course and its total, one like per account | 404 |
 | `POST /courses` | admin | 201 | 403, 409 `course-id-taken`, 422 |
 | `PUT /courses/{id}` | admin | 200 | 403, 404, 422 |
 | `DELETE /courses/{id}` | admin | 204 | 403, 404, 409 `course-has-enrollments` |
@@ -95,7 +96,7 @@ The extra-feature read routes use the same access rules.
 | `Student.email` | owner, admin | nullable: a refusal nulls only this field |
 | `Enrollment.progress` | owner, admin | completed, total, percentage and next or resume target; batched by student and course |
 | `enroll` | owner, admin | shared `can_access_student`; a missing or foreign `studentId` → `GraphQLError` `NOT_FOUND`; `course-not-found`, `already-enrolled` → `userErrors` |
-| `likeCourse` | signed-in | `course-not-found` → `userErrors` |
+| `likeCourse` | signed-in | shares the same account-level like as REST; `course-not-found` → `userErrors` |
 | `createStudent` | admin | `email-taken` → `userErrors` |
 | Limits | — | depth ≤ 5, aliases ≤ 10, `MaskErrors`, introspection off in production |
 
@@ -119,7 +120,9 @@ The advisor ranks the local catalog with deterministic term overlap and hashed v
 
 ## 3. Known limitations
 
-These are out of scope by the specification (§2): e-mail confirmation, password recovery and 2FA; refresh tokens and token revocation (a token lives 15 minutes); one like per user (a like just increments the counter); several API instances (see ADR-2); payments, e-mail, translations and a mobile app.
+These are out of scope by the specification (§2): e-mail confirmation, password recovery and 2FA; refresh tokens and token revocation (a token lives 15 minutes); several API instances (see ADR-2); payments, e-mail, translations and a mobile app.
+
+The migration to account-level likes preserves existing course totals. The previous counter stored only the total, so the account restriction applies to likes recorded after the migration.
 
 ## 4. Decisions
 

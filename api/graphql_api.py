@@ -388,7 +388,7 @@ class Mutation:
     @strawberry.mutation(permission_classes=[IsAuthenticated])
     def like_course(self, info: Info, id: strawberry.ID) -> LikePayload:
         try:
-            course = services.like_course(info.context.db, str(id))
+            course = services.like_course(info.context.db, str(id), info.context.user.id)
             return LikePayload(course=course)
         except services.ServiceError as err:
             return LikePayload(user_errors=as_user_errors(err))

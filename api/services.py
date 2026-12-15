@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 import certificate_service
 import video_storage
-from models import Course, CourseEmbedding, Enrollment, Lesson, LessonProgress, Review, Student, User
+from models import Course, CourseEmbedding, CourseLike, Enrollment, Lesson, LessonProgress, Review, Student, User
 
 # Constraint name -> code. Names come from the naming_convention in db.py.
 CONSTRAINT_ERRORS = {
@@ -185,18 +185,26 @@ def enrolled_count(db: Session, course_id: str) -> int:
     return db.scalar(select(func.count(Enrollment.id)).where(Enrollment.course_id == course_id)) or 0
 
 
-def like_course(db: Session, course_id: str) -> Course:
-    stmt = (
-        update(Course)
-        .where(Course.id == course_id)
-        .values(likes=Course.likes + 1)
-        .returning(Course)
-    )
-    course = db.scalars(stmt).one_or_none()
-    if course is None:
-        db.rollback()
+def liked_course(db: Session, course_id: str, user_id: int) -> bool:
+    get_course(db, course_id)
+    return db.get(CourseLike, (course_id, user_id)) is not None
+
+
+def like_course(db: Session, course_id: str, user_id: int) -> Course:
+    # Keep the course available to the foreign key while registering the like.
+    existing = db.scalar(select(Course.id).where(Course.id == course_id).with_for_update(read=True, key_share=True))
+    if existing is None:
         raise ServiceError("course-not-found")
-    emit(db, "course.liked", courseId=course.id, likes=course.likes)
+    inserted = db.scalar(
+        insert(CourseLike).values(course_id=course_id, user_id=user_id)
+        .on_conflict_do_nothing().returning(CourseLike.user_id)
+    )
+    if inserted is None:
+        return get_course(db, course_id)
+    course = db.scalars(
+        update(Course).where(Course.id == course_id).values(likes=Course.likes + 1).returning(Course)
+    ).one()
+    emit(db, "course.liked", courseId=course_id, likes=course.likes)
     commit(db)
     return course
 
