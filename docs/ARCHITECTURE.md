@@ -194,7 +194,7 @@ Live scores come from a different embedding model. Re-run the same calibration o
 
 | Requirement | Where |
 |---|---|
-| SEC-02 Argon2id, password 15–128, no composition rules | `api/security.py`, `api/schemas.py` (`RegisterIn`) |
+| SEC-02 Argon2id, password 8–128, no composition rules | `api/security.py`, `api/schemas.py` (`RegisterIn`), `api/seed_data.py` (`bootstrap_admin`) |
 | SEC-03 same answer and timing for a wrong e-mail or password | `api/auth.py` (`DUMMY_HASH`) |
 | SEC-04 SQL only through the ORM or parameters; `level`/`sort` are allowlists (`Literal`) | `api/routers/courses.py`; ruff rule `S608` in CI |
 | SEC-05 user text rendered as text (React escaping); `dangerouslySetInnerHTML` is not used anywhere | `web/app`, `web/components` |

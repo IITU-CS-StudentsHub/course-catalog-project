@@ -6,6 +6,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 from pydantic.alias_generators import to_camel
 
 from models import COURSE_ID_PATTERN
+from security import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 
 
 def _normalize_email(value: str) -> str:
@@ -200,8 +201,7 @@ class EnrollmentDetail(EnrollmentOut):
 class RegisterIn(CamelInput):
     email: Email
     name: str = Field(min_length=2, max_length=100)
-    # SEC-02 (NIST SP 800-63B-4): length only, no composition rules.
-    password: str = Field(min_length=15, max_length=128)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
 
     @field_validator("name")
     @classmethod

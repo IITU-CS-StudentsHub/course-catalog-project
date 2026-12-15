@@ -20,7 +20,7 @@ from config import settings
 from db import SessionLocal
 from logs import setup_logging
 from models import Course, CourseTag, Enrollment, Favorite, Lesson, LessonProgress, Review, Student, Tag, User
-from security import password_hash
+from security import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, password_hash
 from video_processing import Metadata, inspect
 
 log = logging.getLogger("seed")
@@ -288,8 +288,8 @@ def bootstrap_admin(db: Session) -> None:
     if not settings.admin_email or not settings.admin_password:
         log.warning("ADMIN_EMAIL / ADMIN_PASSWORD are not set: no administrator was created")
         return
-    if not 8 <= len(settings.admin_password) <= 128:
-        raise SystemExit("ADMIN_PASSWORD must be 8-128 characters")
+    if not MIN_PASSWORD_LENGTH <= len(settings.admin_password) <= MAX_PASSWORD_LENGTH:
+        raise SystemExit(f"ADMIN_PASSWORD must be {MIN_PASSWORD_LENGTH}-{MAX_PASSWORD_LENGTH} characters")
     email = settings.admin_email.strip().lower()
     if db.scalar(select(User.id).where(User.email == email)) is None:
         db.add(User(email=email, role="admin", password_hash=password_hash.hash(settings.admin_password)))

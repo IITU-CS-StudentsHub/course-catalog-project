@@ -9,6 +9,8 @@ from config import settings
 
 ALGORITHM = "HS256"
 ISSUER = "course-catalog-api"
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 128
 
 password_hash = PasswordHash.recommended()  # Argon2id
 # Verified when no user has this e-mail, so both refusals take the same time (SEC-03).
