@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { authCookie, needsRefresh, REFRESH_COOKIE, renewAccess, SESSION_COOKIE } from "@/lib/auth-tokens";
 
 /**
  * SEC-06: a fresh CSP nonce and security headers on every HTML response.
@@ -49,13 +50,15 @@ function buildCsp(nonce: string): string {
   ].join("; ");
 }
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const access = request.cookies.get(SESSION_COOKIE)?.value;
+  const refresh = request.cookies.get(REFRESH_COOKIE)?.value;
 
   if (
     (PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
       /^\/courses\/[^/]+\/lessons\/[^/]+$/.test(pathname)) &&
-    !request.cookies.has("session")
+    !access && !refresh
   ) {
     const login = new URL("/login", request.url);
     login.searchParams.set("next", pathname + search);
@@ -66,11 +69,18 @@ export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const csp = buildCsp(nonce);
 
+  // Renew before rendering the page so the Server Component and the browser get the same cookie.
+  const renewal = request.method === "GET" && refresh && needsRefresh(access) ? await renewAccess(refresh) : null;
+  if (renewal?.status === "ok") request.cookies.set(SESSION_COOKIE, renewal.token.access_token);
+
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", csp);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
+  if (renewal?.status === "ok") {
+    response.cookies.set(SESSION_COOKIE, renewal.token.access_token, authCookie(renewal.token.expires_in));
+  }
   response.headers.set("Content-Security-Policy", csp);
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");

@@ -378,7 +378,7 @@ Requirements: `AI-05–07`, `UI-03`, `UI-05`, `SEC-13`, `DOC-03–05`, FX Wave 2
 ### Stage 6 (Week 15) — Production & Defense
 Requirements: `DEP-05`, defense (spec §7).
 
-1. **Deploy [DevOps & AI]:** `docker-compose.prod.yml` overlay — `ENV=production`, `GRAPHQL_INTROSPECTION=false`, no published DB port, `restart: unless-stopped`, Caddy (or platform TLS) in front with request body limit ≥ `MAX_VIDEO_MB` + headroom and timeouts ≥ 60 s, WebSocket upgrade passthrough; `NEXT_PUBLIC_*` passed as build args for the public URLs; secrets only in the host/platform env. `docs/DEPLOYMENT.md`: VPS (recommended: single host, Compose, persistent volumes), Render/Railway (needs a persistent disk for `videos`, single instance, managed Postgres must support `vector`).
+1. **Deploy [DevOps & AI]:** `docker-compose.prod.yml` overlay — `ENV=production`, `GRAPHQL_INTROSPECTION=false`, no published application ports, and `restart: unless-stopped`. The existing Nginx Proxy Manager connects to the web and API containers through a shared Docker network. It handles TLS, WebSocket upgrades, and upload limits with headroom above `MAX_VIDEO_MB`. The Docker build includes the public API and WebSocket URLs. The VPS keeps credentials in its environment and stores PostgreSQL data and videos in named volumes. See `docs/DEPLOYMENT.md`.
 2. **Verify public URL:** `/docs` → 404; README demo passwords → 401; admin from env logs in; upload + seek + WS + AI (live) work; HSTS present; data survives a restart. Add URL + CI badge to README.
 3. **Defense prep [All 4]:** rehearse `DEMO.md` with timer, fallback recording, 5-min architecture talk (3 ADRs, different speakers), cross-layer Q&A drill, each member able to make a small live edit.
 
@@ -415,7 +415,7 @@ Rules: only `httpx` + `websockets`; `API_URL`/`WEB_URL` env (defaults `http://lo
 
 1. Architecture diagram (§1.1) and ER diagram (§3).
 2. Permissions: Tables 4.1–4.5 incl. FX routes and the **modified rules** R2, R3, R7, R10, R11.
-3. Known limitations (spec §2 out of scope + R9 revocation, single-instance stores, no transcoding, likes not unique per user).
+3. Known limitations (spec §2 out of scope + R9 revocation, single-instance stores, no transcoding, historical likes stored only as totals).
 4. ADRs — *what we chose / why / what we rejected*:
    - **ADR-1** 404 vs 403 for foreign objects (anti-IDOR/enumeration; GraphQL `GraphQLError`; R6).
    - **ADR-2** Login rate-limit storage: in-memory per email; with 2 instances the limit becomes 5 × N and resets on restart; fix = Postgres table or Redis `INCR`+TTL; per-email-only limit enables targeted lockout (DoS) and misses password spraying → add per-IP limit in a real system.

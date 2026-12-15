@@ -63,6 +63,10 @@ class CourseOut(CamelModel):
     tags: list[CourseTagOut] = Field(default_factory=list)
 
 
+class CourseLikeStatus(CamelModel):
+    liked: bool
+
+
 class CourseUpdate(CamelInput):
     title: str = Field(min_length=3, max_length=120)
     description: str = Field(default="", max_length=2000)
@@ -214,6 +218,11 @@ class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
+
+
+class SessionToken(Token):
+    refresh_token: str
+    refresh_expires_in: int
 
 
 class UserOut(CamelModel):

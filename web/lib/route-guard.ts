@@ -1,6 +1,7 @@
 import "server-only";
 import type { NextRequest } from "next/server";
-import { SESSION_COOKIE } from "@/lib/session";
+import { needsRefresh, REFRESH_COOKIE, renewAccess, SESSION_COOKIE } from "@/lib/auth-tokens";
+import { saveAccessToken } from "@/lib/session";
 
 /** The application's own origin (SEC-07). */
 export const FRONTEND_ORIGIN = (process.env.FRONTEND_ORIGIN ?? "http://localhost:3000").replace(/\/$/, "");
@@ -13,9 +14,20 @@ export function routeProblem(status: number, slug: string, detail: string): Resp
 }
 
 /** Route Handlers answer 401 instead of redirecting (VID-04): the caller is the player or an upload. */
-export function requireToken(request: NextRequest): string | Response {
+export async function requireToken(request: NextRequest): Promise<string | Response> {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
-  return token ? token : routeProblem(401, "unauthorized", "Sign in required");
+  const refresh = request.cookies.get(REFRESH_COOKIE)?.value;
+  if (!token && !refresh) return routeProblem(401, "unauthorized", "Sign in required");
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    const refused = checkOrigin(request);
+    if (refused) return refused;
+  }
+  if (!refresh || !needsRefresh(token)) return token!;
+  const renewed = await renewAccess(refresh);
+  if (renewed.status === "invalid") return routeProblem(401, "unauthorized", "Session expired");
+  if (renewed.status === "unavailable") return routeProblem(503, "service-unavailable", "The session service is unavailable");
+  await saveAccessToken(renewed.token);
+  return renewed.token.access_token;
 }
 
 /** CSRF protection for cookie-authenticated mutations: a missing or foreign Origin is refused. */

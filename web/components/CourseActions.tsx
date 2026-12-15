@@ -10,6 +10,7 @@ import { useCourseEvents } from "@/lib/use-course-events";
 type Props = {
   courseId: string;
   initialLikes: number;
+  initialLiked: boolean;
   initialEnrolled: number;
   signedIn: boolean;
   canEnroll: boolean; // false for an admin account (no student profile)
@@ -19,7 +20,8 @@ type Props = {
 export default function CourseActions(props: Props) {
   const router = useRouter();
   const { likes, enrolled, connection, setLikes, setEnrolled } = useCourseEvents(props);
-  const [liked, setLiked] = useState(false);
+  const [likedHere, setLikedHere] = useState(false);
+  const liked = props.initialLiked || likedHere;
   const [enrollmentId, setEnrollmentId] = useState(props.initialEnrollmentId);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -36,7 +38,7 @@ export default function CourseActions(props: Props) {
       const result = await likeCourse(props.courseId);
       if (result.ok) {
         setLikes((count) => Math.max(count, result.data.likes));
-        setLiked(true);
+        setLikedHere(true);
       } else if (result.status === 401) toLogin(true);
       else setError(result.message);
     });
@@ -93,11 +95,12 @@ export default function CourseActions(props: Props) {
         <button
           type="button"
           onClick={onLike}
-          disabled={pending}
-          aria-label={`Like this course (${likes} likes)`}
+          disabled={pending || liked}
+          aria-label={`${liked ? "Liked" : "Like"} this course (${likes} likes)`}
+          aria-pressed={liked}
           className="btn-outline btn-lg"
         >
-          <Heart className={liked ? "h-5 w-5 fill-current" : "h-5 w-5"} aria-hidden /> Like
+          <Heart className={liked ? "h-5 w-5 fill-current" : "h-5 w-5"} aria-hidden /> {liked ? "Liked" : "Like"}
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

@@ -26,7 +26,9 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         >
           Skip to content
         </a>
-        <SiteHeader user={user ? { email: user.email, role: user.role, name: user.name } : null} />
+        <SiteHeader user={user ? {
+          email: user.email, role: user.role, name: user.name, hasStudentProfile: user.studentId !== null,
+        } : null} />
         <main id="main" className="flex-1 pb-16">
           {children}
         </main>

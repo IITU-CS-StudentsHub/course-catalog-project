@@ -1,26 +1,33 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { ApiError, apiFetch, readProblem } from "@/lib/api";
+import { authCookie, REFRESH_COOKIE, SESSION_COOKIE } from "@/lib/auth-tokens";
+import type { AccessToken, SessionToken } from "@/lib/auth-tokens";
 
-export const SESSION_COOKIE = "session";
-// The cookie outlives the 15-minute token on purpose: an expired token is then detected
-// by the API (401) and the user sees "Session expired" (FR-04) instead of a silent sign-out.
-const COOKIE_MAX_AGE = 12 * 60 * 60;
-
-// The token is stored in an httpOnly cookie: the page's JavaScript can't read it (SEC-07).
-export async function saveToken(token: string) {
-  (await cookies()).set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: COOKIE_MAX_AGE,
-  });
+export async function saveAccessToken(token: AccessToken) {
+  (await cookies()).set(SESSION_COOKIE, token.access_token, authCookie(token.expires_in));
 }
 
-export async function readToken(): Promise<string | undefined> {
-  return (await cookies()).get(SESSION_COOKIE)?.value;
+export async function saveSession(tokens: SessionToken) {
+  const store = await cookies();
+  store.set(SESSION_COOKIE, tokens.access_token, authCookie(tokens.expires_in));
+  store.set(REFRESH_COOKIE, tokens.refresh_token, authCookie(tokens.refresh_expires_in));
+}
+
+export async function readSessionCookies() {
+  const store = await cookies();
+  return { access: store.get(SESSION_COOKIE)?.value, refresh: store.get(REFRESH_COOKIE)?.value };
 }
 
 export async function deleteSession() {
-  (await cookies()).delete(SESSION_COOKIE);
+  const store = await cookies();
+  const refresh = store.get(REFRESH_COOKIE)?.value;
+  if (refresh) {
+    const response = await apiFetch("/auth/logout", {
+      method: "POST", token: refresh, signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok && response.status !== 401) throw new ApiError(response.status, await readProblem(response));
+  }
+  store.delete(SESSION_COOKIE);
+  store.delete(REFRESH_COOKIE);
 }

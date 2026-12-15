@@ -8,7 +8,9 @@ import Logo from "@/components/Logo";
 import { logout } from "@/app/account/actions";
 import { cx } from "@/lib/cx";
 
-export type HeaderUser = { email: string; role: "student" | "admin"; name: string | null } | null;
+export type HeaderUser = {
+  email: string; role: "student" | "admin"; name: string | null; hasStudentProfile: boolean;
+} | null;
 
 const EXPLORE = [
   { href: "/courses", label: "All courses", hint: "Browse the full catalog" },
@@ -178,7 +180,7 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
                           <Sparkles className="h-4 w-4 text-muted" aria-hidden /> Course assistant
                         </Link>
                       </li>
-                      {user.role === "student" && (
+                      {user.hasStudentProfile && (
                         <li>
                           <Link href="/favorites" className="flex items-center gap-3 px-4 py-2 hover:bg-surface">
                             <Heart className="h-4 w-4 text-muted" aria-hidden /> Favorites
@@ -255,7 +257,7 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
                 <Link href="/assistant" className="rounded-md px-3 py-2.5 font-semibold hover:bg-surface">
                   Course assistant
                 </Link>
-                {user.role === "student" && (
+                {user.hasStudentProfile && (
                   <Link href="/favorites" className="rounded-md px-3 py-2.5 font-semibold hover:bg-surface">
                     Favorites
                   </Link>

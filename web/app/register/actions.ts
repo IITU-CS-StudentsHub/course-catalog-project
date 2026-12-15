@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import { apiFetch, fieldErrors, readProblem } from "@/lib/api";
 import { safeNext } from "@/lib/safe-next";
-import { saveToken } from "@/lib/session";
+import { saveSession } from "@/lib/session";
+import type { SessionToken } from "@/lib/auth-tokens";
 
 export type RegisterState =
   | {
@@ -43,7 +44,6 @@ export async function register(_prev: RegisterState, formData: FormData): Promis
   if (!res.ok) {
     return { values, error: "Registration is unavailable right now. Try again later." };
   }
-  const { access_token } = (await res.json()) as { access_token: string };
-  await saveToken(access_token);
+  await saveSession((await res.json()) as SessionToken);
   redirect(next);
 }

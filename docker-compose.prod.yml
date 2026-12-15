@@ -1,0 +1,64 @@
+# Use with docker-compose.yml and --env-file .env.production.
+name: course-catalog-prod
+
+services:
+  db:
+    ports: !reset []
+    networks:
+      database:
+        aliases:
+          - course-catalog-prod-db
+
+  api:
+    ports: !reset []
+    env_file: !reset []
+    expose:
+      - "8000"
+    networks:
+      default:
+        aliases:
+          - course-catalog-prod-api
+      database: {}
+      proxy:
+        aliases:
+          - course-catalog-prod-api
+    environment:
+      ENV: production
+      DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@course-catalog-prod-db:5432/${POSTGRES_DB:?set POSTGRES_DB}"
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env.production}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?set ADMIN_EMAIL in .env.production}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env.production}
+      FRONTEND_ORIGIN: "https://${DEPLOY_DOMAIN:?set DEPLOY_DOMAIN in .env.production}"
+      GRAPHQL_INTROSPECTION: "false"
+      MAX_VIDEO_MB: ${MAX_VIDEO_MB:-50}
+      VIDEO_PROCESS_TIMEOUT_SECONDS: ${VIDEO_PROCESS_TIMEOUT_SECONDS:-60}
+      AI_MODE: ${AI_MODE:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+
+  web:
+    ports: !reset []
+    expose:
+      - "3000"
+    networks:
+      default: {}
+      proxy:
+        aliases:
+          - course-catalog-prod-web
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: "https://${API_DOMAIN:?set API_DOMAIN in .env.production}"
+        NEXT_PUBLIC_WS_URL: "wss://${API_DOMAIN:?set API_DOMAIN in .env.production}/ws"
+    environment:
+      ENV: production
+      API_URL: http://course-catalog-prod-api:8000
+      FRONTEND_ORIGIN: "https://${DEPLOY_DOMAIN:?set DEPLOY_DOMAIN in .env.production}"
+
+networks:
+  database:
+    internal: true
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-proxy}

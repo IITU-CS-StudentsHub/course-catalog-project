@@ -230,10 +230,10 @@ class PositionOut(CamelModel):
     summary="Read the enrolled student's saved position in a lesson", responses=errors(401, 403, 404, 422),
 )
 def position(lesson_id: int, db: SessionDep, user: CurrentUser):
-    if user.role != "student" or user.student_id is None:
+    if user.student_id is None:
         raise services.ServiceError("not-enrolled")
     lesson = services.get_lesson_for(db, user, lesson_id)
-    if lesson.is_preview and services.enrollment_id_for(db, user, lesson.course_id) is None:
+    if services.enrollment_id_for(db, user, lesson.course_id) is None:
         raise services.ServiceError("not-enrolled")
     saved = db.get(LessonProgress, (user.student_id, lesson.id))
     return saved if saved else PositionOut(position_seconds=0, updated_at=None)

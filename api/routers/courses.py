@@ -11,7 +11,17 @@ from auth import AdminUser, CurrentUser
 from course_index import refresh_best_effort
 from db import get_db
 from models import Course, CourseTag, Tag
-from schemas import CourseCreate, CourseOut, CourseProgressOut, CourseUpdate, Level, SortOrder, TagSlug, errors
+from schemas import (
+    CourseCreate,
+    CourseLikeStatus,
+    CourseOut,
+    CourseProgressOut,
+    CourseUpdate,
+    Level,
+    SortOrder,
+    TagSlug,
+    errors,
+)
 
 router = APIRouter(tags=["courses"])
 SessionDep = Annotated[Session, Depends(get_db)]
@@ -103,14 +113,25 @@ def get_progress(course_id: str, db: SessionDep, user: CurrentUser):
     return services.course_progress(db, user, course_id)
 
 
+@router.get(
+    "/courses/{course_id}/like",
+    response_model=CourseLikeStatus,
+    summary="Check whether the signed-in account liked a course",
+    responses=errors(401, 404),
+)
+def like_status(course_id: str, db: SessionDep, user: CurrentUser, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return CourseLikeStatus(liked=services.liked_course(db, course_id, user.id))
+
+
 @router.post(
     "/courses/{course_id}/like",
     response_model=CourseOut,
-    summary="Like a course (the counter grows by one)",
+    summary="Like a course once per account",
     responses=errors(401, 404),
 )
-def like_course(course_id: str, db: SessionDep, _: CurrentUser):
-    return _course_out(db, services.like_course(db, course_id))
+def like_course(course_id: str, db: SessionDep, user: CurrentUser):
+    return _course_out(db, services.like_course(db, course_id, user.id))
 
 
 @router.post(

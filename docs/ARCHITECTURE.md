@@ -28,14 +28,19 @@ flowchart LR
 
 Legend: **all** includes guests · **owner, admin**: a foreign object answers like a missing one (ADR-1) · a missing role or right gets **403** · no token or an invalid token on a non-`all` route gets **401**.
 
+Student features use the student profile linked to the signed-in account. An administrator with a linked profile can use those features for their own enrollment.
+
 | REST route | Access | Success | Errors (besides 401) |
 |---|---|---|---|
 | `GET /health` | all | 200 | 503 |
 | `POST /auth/register` | all | 201 | 409 `email-taken`, 422 |
 | `POST /auth/login` | all | 200 | 401 (one answer for any refusal), 422, 429 `rate-limited` |
+| `POST /auth/refresh` | active refresh bearer | 200 with new access token | — |
+| `POST /auth/logout` | refresh bearer | 204, revokes the associated session and its access tokens | — |
 | `GET /me` | signed-in | 200 | — |
 | `GET /courses` (`is_elective`, `level`, `q` 2–100 chars, `sort`, `page`, `page_size`), `GET /courses/{id}` | all | 200 | 404 `course-not-found`, 422 |
-| `POST /courses/{id}/like` | signed-in | 200 | 404 |
+| `GET /courses/{id}/like` | signed-in | 200 with the account's like status | 404 |
+| `POST /courses/{id}/like` | signed-in | 200 with the course and its total, one like per account | 404 |
 | `POST /courses` | admin | 201 | 403, 409 `course-id-taken`, 422 |
 | `PUT /courses/{id}` | admin | 200 | 403, 404, 422 |
 | `DELETE /courses/{id}` | admin | 204 | 403, 404, 409 `course-has-enrollments` |
@@ -46,7 +51,7 @@ Legend: **all** includes guests · **owner, admin**: a foreign object answers li
 | `PUT /lessons/{id}` | admin | 200 | 403, 404, 422 |
 | `DELETE /lessons/{id}` | admin | 204 (file and progress removed) | 403, 404 |
 | `PUT /lessons/{id}/video` | admin | 200 | 401/403 before the body is read, 404, 413 `video-too-large`, 415 `unsupported-video-type` |
-| `PUT /lessons/{id}/progress` | enrolled student | 200 with course progress | 403 (admin or unenrolled), 404 lesson missing or draft, 422 |
+| `PUT /lessons/{id}/progress` | enrolled student | 200 with course progress | 403 without an enrolled profile, 404 lesson missing or draft, 422 |
 | `GET /courses/{id}/progress` | signed-in | 200; zeros outside an enrollment | 404 `course-not-found` |
 | `POST /enrollments` | owner, admin | 201 | 404 `course-not-found` / `student-not-found` (missing **or someone else's** `studentId`), 409 `already-enrolled`, 422 |
 | `DELETE /enrollments/{id}` | owner, admin | 204 | 404 `enrollment-not-found` (missing or someone else's) |
@@ -61,7 +66,7 @@ The extra-feature read routes use the same access rules.
 
 | Route | Access | Success and errors |
 |---|---|---|
-| `GET /favorites` | student (own list) | 200; admin 403 |
+| `GET /favorites` | student (own list) | 200; 403 without a student profile |
 | `POST /favorites/{courseId}`, `DELETE /favorites/{courseId}` | student (own list) | 201 / 204; 403; 404 missing course or favorite; 409 duplicate |
 | `GET /tags` | all | 200, 422 for invalid limit |
 | `POST /tags`, `DELETE /tags/{slug}`, `PUT /courses/{id}/tags` | admin | 201 / 204 / 200; 403; 404 missing tag or course; 409 duplicate tag; 422 invalid data |
@@ -93,7 +98,7 @@ The extra-feature read routes use the same access rules.
 | `Student.email` | owner, admin | nullable: a refusal nulls only this field |
 | `Enrollment.progress` | owner, admin | completed, total, percentage and next or resume target; batched by student and course |
 | `enroll` | owner, admin | shared `can_access_student`; a missing or foreign `studentId` → `GraphQLError` `NOT_FOUND`; `course-not-found`, `already-enrolled` → `userErrors` |
-| `likeCourse` | signed-in | `course-not-found` → `userErrors` |
+| `likeCourse` | signed-in | shares the same account-level like as REST; `course-not-found` → `userErrors` |
 | `createStudent` | admin | `email-taken` → `userErrors` |
 | Limits | — | depth ≤ 5, aliases ≤ 10, `MaskErrors`, introspection off in production |
 
@@ -117,13 +122,17 @@ The advisor ranks the local catalog with deterministic term overlap and hashed v
 
 ## 3. Known limitations
 
-These are out of scope by the specification (§2): e-mail confirmation, password recovery and 2FA; refresh tokens and token revocation (a token lives 15 minutes); one like per user (a like just increments the counter); several API instances (see ADR-2); payments, e-mail, translations and a mobile app.
+These are out of scope by the specification (§2): e-mail confirmation, password recovery and 2FA; several API instances (see ADR-2); payments, e-mail, translations and a mobile app.
+
+The migration to account-level likes preserves existing course totals. The previous counter stored only the total, so the account restriction applies to likes recorded after the migration.
+
+Access tokens last 15 minutes by default. Each sign-in opens a 12-hour session with a separate opaque refresh token. PostgreSQL stores the refresh token hash, and Next.js keeps both credentials in Secure, HttpOnly cookies. Refreshing replaces the access token and keeps the session's original expiry. Signing out revokes that session, including its issued access tokens. Sessions created before this change gain refresh support at the next sign-in.
 
 ## 4. Decisions
 
 ### ADR-1: 404, not 403, for someone else's objects
 
-- **What we chose:** on every "owner, admin" row, a student who asks for another student's object gets the same answer as for an object that does not exist. In REST that is `404` with the same problem type (`student-not-found`, `enrollment-not-found`). In GraphQL it is a `GraphQLError` with `extensions.code = "NOT_FOUND"`, never empty data. A missing role or right (a student on an admin route; later, a non-enrolled student on a lesson, an admin marking progress) is `403`, because there nothing is revealed about a specific object.
+- **What we chose:** on every "owner, admin" row, a student who asks for another student's object gets the same answer as for an object that does not exist. In REST that is `404` with the same problem type (`student-not-found`, `enrollment-not-found`). In GraphQL it is a `GraphQLError` with `extensions.code = "NOT_FOUND"`, never empty data. A missing role or enrollment returns `403` on role-restricted routes and when a viewer without an enrolled profile tries to mark progress.
 - **Why:** a `403` for "exists but not yours" against a `404` for "does not exist" lets anyone enumerate ids: profiles, enrollments, later certificates. It is the IDOR / enumeration case from lecture 9. The owner always comes from the token. An id from the request is only a pointer.
 - **Consequence:** in GraphQL `enroll`, a missing `studentId` and someone else's `studentId` both raise the same `GraphQLError`. If the missing case went to `userErrors`, the difference would again reveal which ids exist (`docs/IMPLEMENTATION_PLAN.md`, R6).
 - **What we rejected:** `403` for foreign objects. It is easier to debug, but it leaks existence, and the rule must be uniform across all such rows.

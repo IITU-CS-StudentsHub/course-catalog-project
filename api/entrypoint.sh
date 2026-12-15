@@ -6,4 +6,9 @@ python seed_data.py
 if [ "${AI_MODE:-mock}" = mock ]; then
     python reindex.py
 fi
-exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
+set -- uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
+if [ "${ENV:-development}" = production ]; then
+    # Uvicorn's request and WebSocket access lines include query strings.
+    set -- "$@" --no-access-log --log-level warning
+fi
+exec "$@"

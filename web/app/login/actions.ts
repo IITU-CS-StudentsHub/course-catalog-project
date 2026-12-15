@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import { apiFetch, readProblem } from "@/lib/api";
 import { safeNext } from "@/lib/safe-next";
-import { saveToken } from "@/lib/session";
+import { saveSession } from "@/lib/session";
+import type { SessionToken } from "@/lib/auth-tokens";
 
 export type LoginState = { error?: string; email?: string } | undefined;
 
@@ -32,7 +33,6 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
     const problem = await readProblem(res);
     return { error: problem?.detail ?? "Sign-in is unavailable right now. Try again later.", email };
   }
-  const { access_token } = (await res.json()) as { access_token: string };
-  await saveToken(access_token);
+  await saveSession((await res.json()) as SessionToken);
   redirect(next);
 }

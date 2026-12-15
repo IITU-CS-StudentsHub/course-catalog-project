@@ -57,10 +57,13 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
 
 export default async function MyCoursesPage() {
   const { token, user } = await verifySession("/my-courses");
-  const certificates = user.role === "student" ? await apiJson<CertificateRecord[]>("/certificates/me", { token }) : [];
-  const { me } = await gql<MyCourses>(MY_COURSES, undefined, token);
+  const [{ me }, certificates] = await Promise.all([
+    gql<MyCourses>(MY_COURSES, undefined, token),
+    user.studentId !== null ? apiJson<CertificateRecord[]>("/certificates/me", { token }) : [],
+  ]);
   const student = me.student;
   const enrollments = (student?.enrollments ?? []).filter((e) => e.course !== null);
+  const certificatesByCourse = new Map(certificates.map((certificate) => [certificate.courseId, certificate]));
 
   return (
     <>
@@ -95,10 +98,11 @@ export default async function MyCoursesPage() {
         ) : (
           <>
             <h2 className="mb-4 text-xl font-bold">
-              In progress <span className="font-normal text-muted">({enrollments.length})</span>
+              Enrolled courses <span className="font-normal text-muted">({enrollments.length})</span>
             </h2>
             <ul className="flex flex-col gap-4">
               {enrollments.map(({ id, enrolledAt, course, progress }) => {
+                const certificate = certificatesByCourse.get(course!.id);
                 const lessonId = progress.resumeLessonId ?? progress.nextLessonId;
                 const link = lessonId
                   ? lessonPath(course!.id, lessonId, progress.resumeLessonId ? progress.resumePositionSeconds : undefined)
@@ -125,7 +129,11 @@ export default async function MyCoursesPage() {
                     >
                       {lessonId ? (progress.resumeLessonId || progress.completedLessons ? "Continue" : "Start course") : "Go to course"}
                     </Link>
-                    {progress.percent === 100 && <CertificateButton courseId={course!.id} />}
+                    {certificate ? (
+                      <Link className="btn-outline" href={`/certificates/${encodeURIComponent(certificate.code)}`}>
+                        View certificate
+                      </Link>
+                    ) : progress.percent === 100 && <CertificateButton courseId={course!.id} />}
                     <CancelEnrollmentButton enrollmentId={Number(id)} courseId={course!.id} />
                   </div>
                 </li>

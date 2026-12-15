@@ -2,8 +2,9 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { apiFetch } from "@/lib/api";
+import { needsRefresh, renewAccess } from "@/lib/auth-tokens";
 import { loginUrl } from "@/lib/safe-next";
-import { readToken } from "@/lib/session";
+import { readSessionCookies, saveAccessToken } from "@/lib/session";
 import type { CurrentUser } from "@/lib/types";
 
 type SessionState =
@@ -11,14 +12,28 @@ type SessionState =
   | { status: "expired" }
   | { status: "ok"; user: CurrentUser; token: string };
 
-/** The real check: the API verifies the signature and looks the user up (proxy.ts is only a hint). */
-export const getSession = cache(async (): Promise<SessionState> => {
-  const token = await readToken();
-  if (!token) return { status: "guest" };
-  const res = await apiFetch("/me", { token });
+async function readUser(res: Response, token: string): Promise<SessionState> {
   if (res.status === 401) return { status: "expired" };
   if (!res.ok) throw new Error(`API error: ${res.status}`);
   return { status: "ok", user: (await res.json()) as CurrentUser, token };
+}
+
+/** Next.js only permits cookie writes from a Server Action or Route Handler. */
+export const getSession = cache(async (writeCookie = false): Promise<SessionState> => {
+  const { access, refresh } = await readSessionCookies();
+  if (access && (!refresh || !needsRefresh(access))) {
+    const res = await apiFetch("/me", { token: access });
+    if (res.status !== 401 || !refresh) return readUser(res, access);
+  }
+  if (!refresh) return { status: "guest" };
+
+  const renewed = await renewAccess(refresh);
+  if (renewed.status === "invalid") return { status: "expired" };
+  if (renewed.status === "unavailable") throw new Error("The session service is temporarily unavailable");
+  const token = renewed.token.access_token;
+  const session = await readUser(await apiFetch("/me", { token }), token);
+  if (writeCookie && session.status === "ok") await saveAccessToken(renewed.token);
+  return session;
 });
 
 export async function getOptionalUser(): Promise<CurrentUser | null> {
@@ -35,7 +50,7 @@ export async function verifySession(next: string): Promise<{ user: CurrentUser; 
 
 /** For Server Actions: no redirect, just the token or null. */
 export async function getTokenForAction(): Promise<{ user: CurrentUser; token: string } | null> {
-  const session = await getSession();
+  const session = await getSession(true);
   return session.status === "ok" ? { user: session.user, token: session.token } : null;
 }
 

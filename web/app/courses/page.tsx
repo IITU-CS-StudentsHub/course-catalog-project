@@ -19,7 +19,7 @@ export default async function CoursesPage({ searchParams }: { searchParams: Sear
     apiJson<PopularTag[]>("/tags"),
     getSession(),
   ]);
-  const favoriteIds = session.status === "ok" && session.user.role === "student"
+  const favoriteIds = session.status === "ok" && session.user.studentId !== null
     ? (await getFavorites(session.token)).map((course) => course.courseId)
     : null;
 
