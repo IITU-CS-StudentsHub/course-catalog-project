@@ -17,7 +17,7 @@ class InvalidPosition(ValueError):
 
 
 def require_student(user: User) -> int:
-    if user.role != "student" or user.student_id is None:
+    if user.student_id is None:
         raise services.ServiceError("student-profile-required")
     return user.student_id
 
@@ -79,17 +79,17 @@ def replace_course_tags(db: Session, course_id: str, slugs: list[str]) -> list[T
     return tags
 
 
-def enrolled_student(db: Session, user: User, course_id: str, *, lock: bool) -> int:
-    if user.role != "student" or user.student_id is None:
-        raise services.ServiceError("not-enrolled")
+def enrolled_student(db: Session, user: User, course_id: str, *, lock: bool, message: str | None = None) -> int:
+    if user.student_id is None:
+        raise services.ServiceError("not-enrolled", message)
     services.get_course(db, course_id)
     if services.enrollment_id_for(db, user, course_id, lock=lock) is None:
-        raise services.ServiceError("not-enrolled")
+        raise services.ServiceError("not-enrolled", message)
     return user.student_id
 
 
 def review_for(db: Session, user: User, course_id: str) -> Review:
-    student_id = enrolled_student(db, user, course_id, lock=False)
+    student_id = enrolled_student(db, user, course_id, lock=False, message="Enroll in the course to review it")
     review = db.scalar(select(Review).where(Review.course_id == course_id, Review.student_id == student_id))
     if review is None:
         raise services.ServiceError("review-not-found")
@@ -97,7 +97,7 @@ def review_for(db: Session, user: User, course_id: str) -> Review:
 
 
 def write_review(db: Session, user: User, course_id: str, rating: int, comment: str, *, create: bool) -> Review:
-    student_id = enrolled_student(db, user, course_id, lock=True)
+    student_id = enrolled_student(db, user, course_id, lock=True, message="Enroll in the course to review it")
     if create:
         stmt = (
             insert(Review).values(student_id=student_id, course_id=course_id, rating=rating, comment=comment)
@@ -125,7 +125,7 @@ def moderate_review(db: Session, review_id: int, hidden: bool) -> Review:
 
 
 def save_position(db: Session, user: User, lesson_id: int, seconds: int) -> LessonProgress:
-    if user.role != "student" or user.student_id is None:
+    if user.student_id is None:
         raise services.ServiceError("not-enrolled")
     lesson = db.get(Lesson, lesson_id)
     if lesson is None or not lesson.has_video:

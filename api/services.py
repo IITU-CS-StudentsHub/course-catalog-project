@@ -295,7 +295,7 @@ def lessons_of_course(db: Session, course_id: str, include_drafts: bool) -> list
 def enrollment_id_for(
     db: Session, user: User, course_id: str, *, lock: bool = False, exclusive: bool = False,
 ) -> int | None:
-    if user.role != "student" or user.student_id is None:
+    if user.student_id is None:
         return None
     stmt = select(Enrollment.id).where(Enrollment.course_id == course_id, Enrollment.student_id == user.student_id)
     return db.scalar(stmt.with_for_update(read=not exclusive, key_share=exclusive) if lock or exclusive else stmt)
@@ -418,7 +418,7 @@ def course_progress(db: Session, user: User, course_id: str) -> CourseProgress:
 
 
 def update_lesson_progress(db: Session, user: User, lesson_id: int, completed: bool) -> CourseProgress:
-    if user.role != "student" or user.student_id is None:
+    if user.student_id is None:
         raise ServiceError("not-enrolled")
     lesson = db.get(Lesson, lesson_id)
     if lesson is None or not lesson.has_video:

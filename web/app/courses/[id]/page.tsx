@@ -32,6 +32,7 @@ export default async function CoursePage({ params }: { params: Params }) {
 
   const session = await getSession();
   const user = session.status === "ok" ? session.user : null;
+  const hasStudentProfile = user?.studentId != null;
   let enrollmentId: number | null = null;
   let progress: CourseProgress | null = null;
   let ownReview: OwnReview | null = null;
@@ -54,7 +55,7 @@ export default async function CoursePage({ params }: { params: Params }) {
   const [lessons, reviews, favorites, related] = await Promise.all([
     apiJson<LessonPublic[]>(`${coursePath}/lessons`),
     apiJson<Review[]>(`${coursePath}/reviews`),
-    session.status === "ok" && session.user.role === "student" ? getFavorites(session.token) : null,
+    session.status === "ok" && hasStudentProfile ? getFavorites(session.token) : null,
     apiJson<CourseMatch[]>(`${coursePath}/similar`),
   ]);
   const favoriteIds = favorites ? new Set(favorites.map((favorite) => favorite.courseId)) : null;
@@ -97,7 +98,7 @@ export default async function CoursePage({ params }: { params: Params }) {
               initialLikes={course.likes}
               initialEnrolled={course.enrolledCount}
               signedIn={user !== null}
-              canEnroll={user === null || user.studentId !== null}
+              canEnroll={user === null || hasStudentProfile}
               initialEnrollmentId={enrollmentId}
             />
             {favoriteIds && <FavoriteButton courseId={course.id} saved={favoriteIds.has(course.id)} />}

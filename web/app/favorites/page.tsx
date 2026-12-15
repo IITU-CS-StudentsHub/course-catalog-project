@@ -8,11 +8,11 @@ export const metadata: Metadata = { title: "Favorites" };
 
 export default async function FavoritesPage() {
   const { token, user } = await verifySession("/favorites");
-  if (user.role !== "student") {
+  if (user.studentId === null) {
     return (
       <div role="alert" className="container-page py-12">
         <h1 className="text-3xl font-bold">Insufficient permissions</h1>
-        <p className="mt-2 text-ink-soft">Favorites are available to student accounts.</p>
+        <p className="mt-2 text-ink-soft">Favorites require a student profile.</p>
       </div>
     );
   }

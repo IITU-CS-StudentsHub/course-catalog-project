@@ -55,7 +55,7 @@ def load_candidates(db: Session, student_id: int | None, course_ids: set[str] | 
 )
 async def recommendations(data: Interests, db: SessionDep, user: CurrentUser):
     limit_ai(user)
-    student_id = user.student_id if user.role == "student" else None
+    student_id = user.student_id
     candidates = await run_in_threadpool(load_candidates, db, student_id)
     try:
         result = await advise(data.interests, candidates)

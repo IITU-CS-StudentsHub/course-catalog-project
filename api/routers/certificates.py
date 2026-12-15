@@ -50,7 +50,7 @@ def public_record(db: Session, code: str) -> Certificate:
 def claim(course_id: str, db: SessionDep, user: CurrentUser, response: Response):
     services.get_course(db, course_id)
     if user.student_id is None or services.enrollment_id_for(db, user, course_id, exclusive=True) is None:
-        raise services.ServiceError("not-enrolled")
+        raise services.ServiceError("not-enrolled", "Enroll in the course to claim a certificate")
     row = certificate_service.for_enrollment(db, user.student_id, course_id)
     if row:
         if row.revoked_at is not None:
@@ -69,7 +69,7 @@ def claim(course_id: str, db: SessionDep, user: CurrentUser, response: Response)
     summary="List the student's active certificates", responses=errors(401, 403),
 )
 def mine(db: SessionDep, user: CurrentUser):
-    if user.role != "student" or user.student_id is None:
+    if user.student_id is None:
         raise services.ServiceError("student-profile-required")
     return db.scalars(
         select(Certificate).where(Certificate.student_id == user.student_id, Certificate.revoked_at.is_(None))
