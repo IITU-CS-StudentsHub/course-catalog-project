@@ -21,6 +21,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "already-enrolled": (409, "Already enrolled"),
     "course-id-taken": (409, "Course id already exists"),
     "course-has-enrollments": (409, "Course has enrollments"),
+    "enrollment-has-certificate": (409, "Enrollment has an active certificate"),
     "course-not-found": (404, "Course not found"),
     "student-not-found": (404, "Student not found"),
     "enrollment-not-found": (404, "Enrollment not found"),

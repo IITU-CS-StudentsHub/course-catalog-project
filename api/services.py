@@ -10,7 +10,18 @@ from sqlalchemy.orm import Session, selectinload
 
 import certificate_service
 import video_storage
-from models import Course, CourseEmbedding, CourseLike, Enrollment, Lesson, LessonProgress, Review, Student, User
+from models import (
+    Certificate,
+    Course,
+    CourseEmbedding,
+    CourseLike,
+    Enrollment,
+    Lesson,
+    LessonProgress,
+    Review,
+    Student,
+    User,
+)
 
 # Constraint name -> code. Names come from the naming_convention in db.py.
 CONSTRAINT_ERRORS = {
@@ -30,6 +41,7 @@ MESSAGES = {
     "enrollment-not-found": "Enrollment not found",
     "course-id-taken": "A course with this id already exists",
     "course-has-enrollments": "The course has enrollments and cannot be deleted",
+    "enrollment-has-certificate": "Enrollment cannot be cancelled after receiving a certificate",
     "lesson-not-found": "Lesson not found",
     "video-not-found": "This lesson has no video",
     "not-enrolled": "Enroll in the course to open this lesson",
@@ -208,6 +220,28 @@ def like_course(db: Session, course_id: str, user_id: int) -> Course:
     return course
 
 
+def unlike_course(db: Session, course_id: str, user_id: int) -> Course:
+    existing = db.scalar(select(Course.id).where(Course.id == course_id).with_for_update(read=True, key_share=True))
+    if existing is None:
+        raise ServiceError("course-not-found")
+    deleted = db.scalar(
+        delete(CourseLike)
+        .where(CourseLike.course_id == course_id, CourseLike.user_id == user_id)
+        .returning(CourseLike.user_id)
+    )
+    if deleted is None:
+        return get_course(db, course_id)
+    course = db.scalars(
+        update(Course)
+        .where(Course.id == course_id)
+        .values(likes=func.greatest(Course.likes - 1, 0))
+        .returning(Course)
+    ).one()
+    emit(db, "course.liked", courseId=course_id, likes=course.likes)
+    commit(db)
+    return course
+
+
 def create_course(db: Session, data: dict) -> Course:
     course = Course(**data)
     db.add(course)
@@ -275,6 +309,16 @@ def cancel_enrollment(db: Session, user: User, enrollment_id: int) -> None:
     enrollment = db.get(Enrollment, enrollment_id, populate_existing=True)
     if enrollment is None:
         raise ServiceError("enrollment-not-found")
+    if user.role != "admin":
+        active_certificate = db.scalar(
+            select(Certificate.id).where(
+                Certificate.student_id == enrollment.student_id,
+                Certificate.course_id == course_id,
+                Certificate.revoked_at.is_(None),
+            )
+        )
+        if active_certificate is not None:
+            raise ServiceError("enrollment-has-certificate")
     db.delete(enrollment)
     db.flush()
     emit(db, "enrollment.deleted", courseId=course_id, enrolled=enrolled_count(db, course_id))
@@ -330,10 +374,24 @@ def get_lesson_for(db: Session, user: User, lesson_id: int) -> Lesson:
 
 
 def create_lesson(db: Session, course_id: str, data: dict) -> Lesson:
-    get_course(db, course_id)
+    existing = db.scalar(select(Course.id).where(Course.id == course_id).with_for_update(key_share=True))
+    if existing is None:
+        raise ServiceError("course-not-found")
     if data.get("position") is None:
         last = db.scalar(select(func.max(Lesson.position)).where(Lesson.course_id == course_id))
         data["position"] = (last or 0) + 1
+    else:
+        pos = data["position"]
+        collision = db.scalar(
+            select(Lesson.id).where(Lesson.course_id == course_id, Lesson.position == pos).limit(1)
+        )
+        if collision is not None:
+            db.execute(
+                update(Lesson)
+                .where(Lesson.course_id == course_id, Lesson.position >= pos)
+                .values(position=Lesson.position + 1)
+            )
+            emit(db, "course.updated", courseId=course_id)
     lesson = Lesson(course_id=course_id, **data)
     db.add(lesson)
     commit(db)
@@ -342,8 +400,68 @@ def create_lesson(db: Session, course_id: str, data: dict) -> Lesson:
 
 def update_lesson(db: Session, lesson_id: int, data: dict) -> Lesson:
     lesson = get_lesson_for_admin(db, lesson_id)
+    db.scalar(select(Course.id).where(Course.id == lesson.course_id).with_for_update(key_share=True))
+    lesson = db.get(Lesson, lesson_id, populate_existing=True)
+    if lesson is None:
+        raise ServiceError("lesson-not-found")
     if data.get("position") is None:
         data.pop("position", None)  # keep the current position
+    else:
+        old_pos = lesson.position
+        new_pos = data["position"]
+        if new_pos != old_pos:
+            collision = db.scalar(
+                select(Lesson.id)
+                .where(
+                    Lesson.course_id == lesson.course_id,
+                    Lesson.id != lesson.id,
+                    Lesson.position == new_pos,
+                )
+                .limit(1)
+            )
+            if collision is not None:
+                if new_pos < old_pos:
+                    db.execute(
+                        update(Lesson)
+                        .where(
+                            Lesson.course_id == lesson.course_id,
+                            Lesson.id != lesson.id,
+                            Lesson.position >= new_pos,
+                            Lesson.position < old_pos,
+                        )
+                        .values(position=Lesson.position + 1)
+                    )
+                else:
+                    old_occupied = db.scalar(
+                        select(Lesson.id)
+                        .where(
+                            Lesson.course_id == lesson.course_id,
+                            Lesson.id != lesson.id,
+                            Lesson.position == old_pos,
+                        )
+                        .limit(1)
+                    )
+                    if old_occupied is None:
+                        db.execute(
+                            update(Lesson)
+                            .where(
+                                Lesson.course_id == lesson.course_id,
+                                Lesson.id != lesson.id,
+                                Lesson.position > old_pos,
+                                Lesson.position <= new_pos,
+                            )
+                            .values(position=Lesson.position - 1)
+                        )
+                    else:
+                        db.execute(
+                            update(Lesson)
+                            .where(
+                                Lesson.course_id == lesson.course_id,
+                                Lesson.id != lesson.id,
+                                Lesson.position >= new_pos,
+                            )
+                            .values(position=Lesson.position + 1)
+                        )
     for key, value in data.items():
         setattr(lesson, key, value)
     emit(db, "course.updated", courseId=lesson.course_id)
