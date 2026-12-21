@@ -37,6 +37,8 @@ compose_prod ps
 compose_prod exec -T api alembic check
 # Optional: populate the public catalog for the defense (idempotent, no demo accounts)
 compose_prod exec -T api python seed_prod.py
+# To replace previously seeded clips with updated slide presentations and transcripts:
+compose_prod exec -T api python seed_prod.py --regenerate-videos
 ```
 
 The public API and WebSocket URLs are built into the Next.js bundle. After changing the hostname, rebuild with `compose_prod up -d --build --wait`.
