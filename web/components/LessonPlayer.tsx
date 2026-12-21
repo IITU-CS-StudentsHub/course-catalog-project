@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { Award } from "lucide-react";
 import { enrollInCourse, setLessonCompleted } from "@/app/courses/[id]/actions";
+import CertificateButton from "@/components/CertificateButton";
 import { loginUrl } from "@/lib/safe-next";
 import LessonQuestion from "@/components/LessonQuestion";
 
@@ -33,19 +35,24 @@ export function LessonEnrollButton({ courseId }: { courseId: string }) {
 }
 
 type Props = {
+  courseId: string;
   lessonId: number;
   title: string;
   completed: boolean | null;
   resume: { seconds: number; maxSeconds: number } | null;
   hasPoster: boolean;
+  courseCompleted?: boolean;
 };
 
-export default function LessonPlayer({ lessonId, title, completed, resume, hasPoster }: Props) {
+export default function LessonPlayer({
+  courseId, lessonId, title, completed, resume, hasPoster, courseCompleted = false,
+}: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const player = useRef<HTMLVideoElement>(null);
   const [videoError, setVideoError] = useState(false);
   const [progressError, setProgressError] = useState<string | null>(null);
+  const [justCompletedCourse, setJustCompletedCourse] = useState(false);
   const [resumeError, setResumeError] = useState(false);
   const [pending, startTransition] = useTransition();
   const [initialSeconds] = useState(resume?.seconds ?? 0);
@@ -116,10 +123,13 @@ export default function LessonPlayer({ lessonId, title, completed, resume, hasPo
 
   function toggleCompleted() {
     setProgressError(null);
+    const marking = !completed;
     startTransition(async () => {
-      const result = await setLessonCompleted(lessonId, !completed);
-      if (result.ok) router.refresh();
-      else if (result.status === 401) router.push(loginUrl(pathname, "expired"));
+      const result = await setLessonCompleted(lessonId, marking);
+      if (result.ok) {
+        setJustCompletedCourse(marking && result.data.percent === 100);
+        router.refresh();
+      } else if (result.status === 401) router.push(loginUrl(pathname, "expired"));
       else setProgressError(result.message);
     });
   }
@@ -166,6 +176,18 @@ export default function LessonPlayer({ lessonId, title, completed, resume, hasPo
           </button>
           {completed && <span className="font-semibold text-emerald-800" role="status">Completed</span>}
           {progressError && <p role="alert" className="text-sm font-semibold text-red-700">{progressError}</p>}
+        </div>
+      )}
+      {justCompletedCourse && !courseCompleted && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-4 rounded-lg bg-emerald-50 p-4 ring-1 ring-emerald-200">
+          <div className="flex items-center gap-3">
+            <Award className="h-6 w-6 shrink-0 text-emerald-800" aria-hidden />
+            <div>
+              <p className="font-bold text-emerald-800">Course completed — your certificate is ready!</p>
+              <p className="text-sm text-ink-soft">Open your certificate to view, share or download the PDF.</p>
+            </div>
+          </div>
+          <CertificateButton courseId={courseId} />
         </div>
       )}
     </div>
