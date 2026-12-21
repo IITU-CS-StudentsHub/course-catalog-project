@@ -134,7 +134,7 @@ export default async function MyCoursesPage() {
                         View certificate
                       </Link>
                     ) : progress.percent === 100 && <CertificateButton courseId={course!.id} />}
-                    <CancelEnrollmentButton enrollmentId={Number(id)} courseId={course!.id} />
+                    {!certificate && <CancelEnrollmentButton enrollmentId={Number(id)} courseId={course!.id} />}
                   </div>
                 </li>
                 );

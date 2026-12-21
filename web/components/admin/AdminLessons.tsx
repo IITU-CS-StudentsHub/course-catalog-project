@@ -76,7 +76,7 @@ function LessonEditor({
     const total = form.minutes * 60 + form.seconds;
     if (form.title.trim().length < 3 || form.title.trim().length > 120) e.title = "Title must have 3 to 120 characters";
     if (form.description.length > 2000) e.description = "At most 2000 characters";
-    if (!ready && (!Number.isInteger(form.minutes) || !Number.isInteger(form.seconds) || form.seconds > 59 || total < 1 || total > 21600)) {
+    if (!ready && (!Number.isInteger(form.minutes) || !Number.isInteger(form.seconds) || form.minutes < 0 || form.seconds < 0 || form.seconds > 59 || total < 1 || total > 21600)) {
       e.durationSeconds = "Duration must be from 0:01 to 6:00:00";
     }
     if (form.position && !/^[1-9]\d{0,3}$/.test(form.position)) e.position = "Order must be a positive number";
@@ -150,7 +150,7 @@ function LessonEditor({
         )}
       </fieldset>}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id="position" label="Order (optional)" error={errors.position} hint="Empty: the lesson goes last.">
+        <Field id="position" label="Order (optional)" error={errors.position} hint="Empty: goes last. Occupied order shifts following lessons down.">
           <input id="position" inputMode="numeric" className="input" value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} {...invalid("position")} />
         </Field>
         <label className="flex items-center gap-3 self-end pb-3 text-[15px]">

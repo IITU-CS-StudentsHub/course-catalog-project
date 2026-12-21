@@ -9,7 +9,7 @@ from config import settings
 
 ALGORITHM = "HS256"
 ISSUER = "course-catalog-api"
-MIN_PASSWORD_LENGTH = 8
+MIN_PASSWORD_LENGTH = 15
 MAX_PASSWORD_LENGTH = 128
 
 password_hash = PasswordHash.recommended()  # Argon2id

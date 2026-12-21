@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Award, BarChart3, CheckCircle2, Clock, Eye, Lock, MonitorPlay, PlayCircle, Shapes } from "lucide-react";
+import { Award, BarChart3, CheckCircle2, Clock, Eye, Lock, MonitorPlay, PlayCircle, Shapes, Star } from "lucide-react";
 import CourseActions from "@/components/CourseActions";
 import { levelLabel } from "@/components/CourseCard";
 import CourseReviews from "@/components/CourseReviews";
@@ -15,7 +15,7 @@ import { apiFetch, apiJson, ApiError, readProblem } from "@/lib/api";
 import { clock, humanDuration, plural } from "@/lib/format";
 import { getCourse, getFavorites, lessonPath } from "@/lib/courses";
 import { getSession } from "@/lib/dal";
-import type { CourseMatch, CourseProgress, EnrollmentDetail, LessonPublic, OwnReview, Review } from "@/lib/types";
+import type { CertificateRecord, CourseMatch, CourseProgress, EnrollmentDetail, LessonPublic, OwnReview, Review } from "@/lib/types";
 
 type Params = Promise<{ id: string }>;
 
@@ -33,9 +33,11 @@ export default async function CoursePage({ params }: { params: Params }) {
   const session = await getSession();
   const user = session.status === "ok" ? session.user : null;
   const hasStudentProfile = user?.studentId != null;
+  const canLike = user === null || user.role !== "admin";
   let enrollmentId: number | null = null;
   let progress: CourseProgress | null = null;
   let ownReview: OwnReview | null = null;
+  let hasCertificate = false;
   if (session.status === "ok" && session.user.studentId !== null) {
     const mine = await apiJson<EnrollmentDetail[]>(`/students/${session.user.studentId}/enrollments`, {
       token: session.token,
@@ -43,11 +45,13 @@ export default async function CoursePage({ params }: { params: Params }) {
     enrollmentId = mine.find((e) => e.courseId === course.id)?.id ?? null;
     if (enrollmentId !== null) {
       const options = { token: session.token };
-      const [currentProgress, review] = await Promise.all([
+      const [currentProgress, review, certificates] = await Promise.all([
         apiJson<CourseProgress>(`${coursePath}/progress`, options),
         apiFetch(`${coursePath}/reviews/me`, options),
+        apiJson<CertificateRecord[]>("/certificates/me", options),
       ]);
       progress = currentProgress;
+      hasCertificate = certificates.some((certificate) => certificate.courseId === course.id);
       if (review.ok) ownReview = (await review.json()) as OwnReview;
       else if (![403, 404].includes(review.status)) throw new ApiError(review.status, await readProblem(review));
     }
@@ -57,7 +61,7 @@ export default async function CoursePage({ params }: { params: Params }) {
     apiJson<Review[]>(`${coursePath}/reviews`),
     session.status === "ok" && hasStudentProfile ? getFavorites(session.token) : null,
     apiJson<CourseMatch[]>(`${coursePath}/similar`),
-    session.status === "ok" ? apiJson<{ liked: boolean }>(`${coursePath}/like`, { token: session.token }) : null,
+    session.status === "ok" && canLike ? apiJson<{ liked: boolean }>(`${coursePath}/like`, { token: session.token }) : null,
   ]);
   const favoriteIds = favorites ? new Set(favorites.map((favorite) => favorite.courseId)) : null;
 
@@ -70,7 +74,7 @@ export default async function CoursePage({ params }: { params: Params }) {
   return (
     <>
       {/* Banner */}
-      <section className="bg-gradient-to-br from-brand-50 via-white to-brand-50">
+      <section className="bg-gradient-to-br from-brand-50 via-canvas to-brand-50">
         <div className="container-page grid gap-10 pb-20 pt-8 lg:grid-cols-[1fr_380px] lg:pt-10">
           <div className="flex flex-col gap-5">
             <nav aria-label="Breadcrumb" className="text-sm text-ink-soft">
@@ -91,6 +95,17 @@ export default async function CoursePage({ params }: { params: Params }) {
               <span className="font-semibold">University Catalog</span>
             </div>
             <h1 className="text-3xl font-bold leading-tight tracking-tight sm:text-[44px]">{course.title}</h1>
+            {course.averageRating !== null && (
+              <div className="flex flex-wrap items-center gap-2 text-[15px] text-ink-soft">
+                <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+                  <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden />
+                  {course.averageRating.toFixed(1)} / 5
+                </span>
+                <a href="#reviews-title" className="link font-normal">
+                  ({plural(course.reviewsCount, "review")})
+                </a>
+              </div>
+            )}
             {/* User text is rendered as text, never as HTML (SEC-05). */}
             <p className="max-w-2xl text-lg text-ink-soft">{course.description}</p>
             <CourseActions
@@ -101,6 +116,8 @@ export default async function CoursePage({ params }: { params: Params }) {
               initialEnrolled={course.enrolledCount}
               signedIn={user !== null}
               canEnroll={user === null || hasStudentProfile}
+              canLike={canLike}
+              hasCertificate={hasCertificate}
               initialEnrollmentId={enrollmentId}
             />
             {favoriteIds && <FavoriteButton courseId={course.id} saved={favoriteIds.has(course.id)} />}

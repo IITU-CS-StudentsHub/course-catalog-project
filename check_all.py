@@ -218,7 +218,7 @@ def check_registration_and_login() -> dict:
     res = api.post("/auth/register", json={"email": email("alice").upper(), "name": "Upper", "password": PASSWORD})
     check("the same e-mail in another case → 409 email-taken", is_problem(res, 409, "email-taken"), fact(res))
 
-    for length, expected in ((7, 422), (8, 201), (128, 201), (129, 422)):
+    for length, expected in ((14, 422), (15, 201), (128, 201), (129, 422)):
         res = api.post("/auth/register", json={"email": email(f"pw{length}"), "name": "Len Check", "password": "x" * length})
         check(f"password of {length} characters → {expected}", res.status_code == expected, fact(res))
     res = api.post("/auth/register", json={"email": email("short"), "name": "A", "password": PASSWORD})
@@ -406,6 +406,15 @@ def check_permissions(admin: str, users: dict) -> None:
           all(res.status_code == 200 and res.json()["likes"] == before + 2 for res in simultaneous))
     res = api.get(like_path, headers=bearer(alice))
     check("the account's like stays set on a subsequent request", res.status_code == 200 and res.json() == {"liked": True})
+    res = api.delete(like_path, headers=bearer(alice))
+    check("removing a like → 200 and likes - 1", res.status_code == 200 and res.json().get("likes") == before + 1, fact(res))
+    res = api.delete(like_path, headers=bearer(alice))
+    check("removing an absent like is idempotent", res.status_code == 200 and res.json().get("likes") == before + 1, fact(res))
+    res = api.get(like_path, headers=bearer(alice))
+    check("after removal liked is false", res.status_code == 200 and res.json() == {"liked": False})
+    body = gql("mutation($c: ID!) { unlikeCourse(id: $c) { course { likes } } }", bob, {"c": course})
+    check("removing a like through GraphQL decrements the total",
+          (body.get("data") or {}).get("unlikeCourse", {}).get("course") == {"likes": before}, body)
 
     res = api.delete(f"/enrollments/{enrollment_id}", headers=bearer(bob))
     check("cancelling someone else's enrollment → 404 enrollment-not-found", is_problem(res, 404, "enrollment-not-found"), fact(res))
@@ -655,6 +664,23 @@ def check_lessons_and_video(admin: str, users: dict) -> None:
     check("duration of a ready video cannot be changed manually → 422", is_problem(res, 422), fact(res))
     res = api.put(f"/lessons/{lesson}", json={"title": "Lesson one renamed", "position": 3}, headers=bearer(admin))
     check("PUT /lessons/{id} changes title and position", res.status_code == 200 and res.json().get("position") == 3, fact(res))
+    inserted = api.post(
+        f"/courses/{course}/lessons",
+        json={"title": "Inserted at position 2", "durationSeconds": 15, "position": 2},
+        headers=bearer(admin),
+    )
+    inserted_id = inserted.json().get("id", 0)
+    rows = api.get(f"/courses/{course}/lessons", headers=bearer(admin)).json()
+    check("POST at an occupied position shifts following lessons down",
+          inserted.status_code == 201
+          and [(r["id"], r["position"]) for r in rows] == [(inserted_id, 2), (preview, 3), (lesson, 4)],
+          [(r["id"], r["position"]) for r in rows])
+    api.put(f"/lessons/{lesson}", json={"title": "Lesson one renamed", "position": 2}, headers=bearer(admin)).raise_for_status()
+    rows = api.get(f"/courses/{course}/lessons", headers=bearer(admin)).json()
+    check("PUT moving a lesson onto an occupied position shifts intervening lessons",
+          [(r["id"], r["position"]) for r in rows] == [(lesson, 2), (inserted_id, 3), (preview, 4)],
+          [(r["id"], r["position"]) for r in rows])
+    api.delete(f"/lessons/{inserted_id}", headers=bearer(admin)).raise_for_status()
     res = api.put(f"/lessons/{lesson}", json={"title": "x", "durationSeconds": 95}, headers=bearer(admin))
     check("PUT /lessons/{id} with a 1-character title → 422", is_problem(res, 422), fact(res))
     res = api.delete(f"/lessons/{lesson}", headers=bearer(admin))
@@ -866,6 +892,10 @@ def check_realtime(admin: str, users: dict) -> None:
             no_event = True
         check("retrying the same like does not send a second event",
               res.status_code == 200 and res.json().get("likes") == 1 and no_event, fact(res))
+        api.delete(f"/courses/{course}/like", headers=bearer(alice)).raise_for_status()
+        expected = {"type": "course.liked", "courseId": course, "likes": 0}
+        check("removing a like broadcasts the updated count", all(
+            json.loads(conn.recv(timeout=2)) == expected for conn in (first, second)))
         res = api.delete(f"/courses/{course}", headers=bearer(admin))
         try:
             second.recv(timeout=0.25)
@@ -1144,7 +1174,7 @@ def check_wave_two(admin: str, users: dict) -> None:
     check("a replacement becomes ready and exposes its poster", ready["hasPoster"] and ready["durationSeconds"] == 5
           and poster.status_code == 200 and poster.content.startswith(b"\xff\xd8"), fact(poster))
 
-    api.post("/enrollments", headers=enrolled, json={"courseId": course}).raise_for_status()
+    enrollment_id = api.post("/enrollments", headers=enrolled, json={"courseId": course}).json()["id"]
     transcript = "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nGlaciercore ice drilling samples record long climate cycles.\n"
     res = api.put(f"{root}/transcript", headers={**setup, "Content-Type": "text/vtt"}, content=transcript)
     check("a timed WebVTT transcript creates indexed chunks", res.status_code == 200 and res.json() == {"chunks": 1}, fact(res))
@@ -1167,6 +1197,15 @@ def check_wave_two(admin: str, users: dict) -> None:
     res = api.get("/certificates/me", headers=enrolled)
     records = [item for item in res.json() if item["courseId"] == course]
     check("completing the course automatically issues one certificate", res.status_code == 200 and len(records) == 1, fact(res))
+    res = api.delete(f"/enrollments/{enrollment_id}", headers=enrolled)
+    check("student cannot cancel enrollment after earning a certificate → 409",
+          is_problem(res, 409, "enrollment-has-certificate"), fact(res))
+    res = web.get(f"/courses/{course}", headers={"Cookie": f"session={users['alice']}"})
+    check("course page hides Cancel enrollment once a certificate is issued",
+          res.status_code == 200 and "Cancel enrollment" not in res.text, fact(res))
+    res = web.get(f"/courses/{course}", headers={"Cookie": f"session={admin}"})
+    check("course page hides the Like button for administrators",
+          res.status_code == 200 and "Like this course" not in res.text and "Remove like from this course" not in res.text, fact(res))
     code = records[0]["code"]
     res = api.post(claim, headers=enrolled)
     check("claim returns the same issue snapshot", res.status_code == 200 and res.json()["code"] == code, fact(res))

@@ -134,6 +134,16 @@ def like_course(course_id: str, db: SessionDep, user: CurrentUser):
     return _course_out(db, services.like_course(db, course_id, user.id))
 
 
+@router.delete(
+    "/courses/{course_id}/like",
+    response_model=CourseOut,
+    summary="Remove the signed-in account's like from a course",
+    responses=errors(401, 404),
+)
+def unlike_course(course_id: str, db: SessionDep, user: CurrentUser):
+    return _course_out(db, services.unlike_course(db, course_id, user.id))
+
+
 @router.post(
     "/courses",
     response_model=CourseOut,

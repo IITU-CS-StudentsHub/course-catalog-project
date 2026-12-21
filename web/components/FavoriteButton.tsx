@@ -36,7 +36,7 @@ export default function FavoriteButton({
         title={label}
         disabled={pending}
         className={cx(
-          "btn-outline bg-white",
+          "btn-outline bg-panel",
           compact && "h-10 w-10 !rounded-full !p-0 shadow-sm",
           saved && "text-red-700",
         )}
@@ -44,7 +44,7 @@ export default function FavoriteButton({
         <Heart className={cx("h-5 w-5", saved && "fill-current")} aria-hidden />
         {!compact && label}
       </button>
-      {error && <p role="alert" className="rounded bg-white px-2 text-sm font-semibold text-red-700">{error}</p>}
+      {error && <p role="alert" className="rounded bg-panel px-2 text-sm font-semibold text-red-700">{error}</p>}
     </div>
   );
 }

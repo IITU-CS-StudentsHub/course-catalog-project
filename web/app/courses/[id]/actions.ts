@@ -60,6 +60,18 @@ export async function likeCourse(courseId: string): Promise<ActionResult<{ likes
   return { ok: true, data: { likes: course.likes } };
 }
 
+export async function unlikeCourse(courseId: string): Promise<ActionResult<{ likes: number }>> {
+  const session = await getTokenForAction();
+  if (!session) return SIGN_IN_REQUIRED;
+  const res = await apiFetch(`/courses/${encodeURIComponent(courseId)}/like`, {
+    method: "DELETE",
+    token: session.token,
+  });
+  if (!res.ok) return failure(res);
+  const course = (await res.json()) as Course;
+  return { ok: true, data: { likes: course.likes } };
+}
+
 export async function enrollInCourse(
   courseId: string,
 ): Promise<ActionResult<{ enrollmentId: number; enrolledCount: number }>> {

@@ -29,7 +29,7 @@ export default function Modal({
       ref={ref}
       onClose={onClose}
       aria-labelledby="modal-title"
-      className="m-auto w-[min(640px,calc(100vw-2rem))] rounded-xl border border-line p-0 shadow-[var(--shadow-card-hover)] backdrop:bg-ink/40"
+      className="m-auto w-[min(640px,calc(100vw-2rem))] rounded-xl border border-line bg-panel p-0 text-ink shadow-[var(--shadow-card-hover)] backdrop:bg-black/50"
     >
       <div className="flex items-center justify-between border-b border-line px-6 py-4">
         <h2 id="modal-title" className="text-xl font-bold">

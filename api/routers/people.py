@@ -72,7 +72,7 @@ def create_enrollment(data: EnrollmentIn, db: SessionDep, user: CurrentUser):
     status_code=204,
     tags=["enrollments"],
     summary="Cancel an enrollment (owner or admin)",
-    responses=errors(401, 404),
+    responses=errors(401, 404, 409),
 )
 def delete_enrollment(enrollment_id: int, db: SessionDep, user: CurrentUser):
     services.cancel_enrollment(db, user, enrollment_id)

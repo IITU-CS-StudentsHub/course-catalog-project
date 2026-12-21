@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Heart } from "lucide-react";
-import { cancelEnrollment, enrollInCourse, likeCourse } from "@/app/courses/[id]/actions";
+import { cancelEnrollment, enrollInCourse, likeCourse, unlikeCourse } from "@/app/courses/[id]/actions";
 import { loginUrl } from "@/lib/safe-next";
 import { useCourseEvents } from "@/lib/use-course-events";
 
@@ -14,14 +14,15 @@ type Props = {
   initialEnrolled: number;
   signedIn: boolean;
   canEnroll: boolean; // false for an admin account (no student profile)
+  canLike: boolean; // hidden in UI for admins; REST/GraphQL remain signed-in per Table 5.1
+  hasCertificate: boolean;
   initialEnrollmentId: number | null;
 };
 
 export default function CourseActions(props: Props) {
   const router = useRouter();
   const { likes, enrolled, connection, setLikes, setEnrolled } = useCourseEvents(props);
-  const [likedHere, setLikedHere] = useState(false);
-  const liked = props.initialLiked || likedHere;
+  const [liked, setLiked] = useState(props.initialLiked);
   const [enrollmentId, setEnrollmentId] = useState(props.initialEnrollmentId);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -33,12 +34,13 @@ export default function CourseActions(props: Props) {
 
   function onLike() {
     if (!props.signedIn) return toLogin();
+    const removing = liked;
     setError(null);
     startTransition(async () => {
-      const result = await likeCourse(props.courseId);
+      const result = removing ? await unlikeCourse(props.courseId) : await likeCourse(props.courseId);
       if (result.ok) {
-        setLikes((count) => Math.max(count, result.data.likes));
-        setLikedHere(true);
+        setLikes(result.data.likes);
+        setLiked(!removing);
       } else if (result.status === 401) toLogin(true);
       else setError(result.message);
     });
@@ -87,21 +89,25 @@ export default function CourseActions(props: Props) {
               <span className="inline-flex items-center gap-2 rounded-md bg-emerald-50 px-4 py-3 font-semibold text-emerald-800 ring-1 ring-emerald-200">
                 <CheckCircle2 className="h-5 w-5" aria-hidden /> You are enrolled
               </span>
-              <button type="button" onClick={onCancel} disabled={pending} className="btn-ghost !text-red-700 hover:!bg-red-50">
-                Cancel enrollment
-              </button>
+              {!props.hasCertificate && (
+                <button type="button" onClick={onCancel} disabled={pending} className="btn-ghost !text-red-700 hover:!bg-red-50">
+                  Cancel enrollment
+                </button>
+              )}
             </>
           ))}
-        <button
-          type="button"
-          onClick={onLike}
-          disabled={pending || liked}
-          aria-label={`${liked ? "Liked" : "Like"} this course (${likes} likes)`}
-          aria-pressed={liked}
-          className="btn-outline btn-lg"
-        >
-          <Heart className={liked ? "h-5 w-5 fill-current" : "h-5 w-5"} aria-hidden /> {liked ? "Liked" : "Like"}
-        </button>
+        {props.canLike && (
+          <button
+            type="button"
+            onClick={onLike}
+            disabled={pending}
+            aria-label={`${liked ? "Remove like from" : "Like"} this course (${likes} likes)`}
+            aria-pressed={liked}
+            className="btn-outline btn-lg"
+          >
+            <Heart className={liked ? "h-5 w-5 fill-current" : "h-5 w-5"} aria-hidden /> {liked ? "Liked" : "Like"}
+          </button>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <p aria-live="polite" className="text-[15px] text-ink-soft">

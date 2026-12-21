@@ -1,8 +1,9 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 /*
- * Design tokens. A clean e-learning look: white surfaces, one strong blue,
- * soft grey borders and a readable humanist sans-serif.
+ * Design tokens. Clean e-learning surfaces with light and dark theme variables.
  */
 @theme {
   --font-sans: "Source Sans 3 Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -16,14 +17,42 @@
   --color-brand-800: #002f75;
   --color-brand-900: #001d4a;
 
+  --color-canvas: #ffffff;
+  --color-panel: #ffffff;
   --color-ink: #1f1f1f;
   --color-ink-soft: #3d4350;
   --color-muted: #5b6780;
   --color-line: #dae1ed;
   --color-surface: #f5f7f8;
+  --color-input-border: #8c95a8;
 
   --shadow-card: 0 1px 2px rgb(31 31 31 / 0.06), 0 2px 8px rgb(31 31 31 / 0.06);
   --shadow-card-hover: 0 4px 12px rgb(31 31 31 / 0.12), 0 12px 32px rgb(31 31 31 / 0.08);
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --color-brand-50: #13233d;
+  --color-brand-100: #1a3258;
+  --color-brand-200: #274a82;
+  --color-brand-500: #60a5fa;
+  --color-brand-600: #3b82f6;
+  --color-brand-700: #2563eb;
+  --color-brand-800: #1d4ed8;
+  --color-brand-900: #1e3a8a;
+
+  --color-canvas: #0b1120;
+  --color-panel: #111a2e;
+  --color-ink: #f1f5f9;
+  --color-ink-soft: #cbd5e1;
+  --color-muted: #94a3b8;
+  --color-line: #26334d;
+  --color-surface: #162033;
+  --color-input-border: #475569;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 2px 10px rgb(0 0 0 / 0.28);
+  --shadow-card-hover: 0 6px 18px rgb(0 0 0 / 0.45), 0 14px 36px rgb(0 0 0 / 0.35);
 }
 
 @layer base {
@@ -33,19 +62,58 @@
   }
 
   body {
-    @apply bg-white font-sans text-ink antialiased;
+    @apply bg-canvas font-sans text-ink antialiased;
     font-size: 16px;
     line-height: 1.5;
   }
 
   ::selection {
-    @apply bg-brand-100 text-brand-900;
+    @apply bg-brand-100 text-brand-900 dark:text-ink;
   }
 
   :focus-visible {
     outline: 2px solid var(--color-brand-600);
     outline-offset: 2px;
   }
+}
+
+/* Dark-mode readability overrides for semantic status badges and links. */
+html.dark .text-brand-600 {
+  color: #60a5fa;
+}
+html.dark .text-brand-700 {
+  color: #93c5fd;
+}
+html.dark .bg-emerald-50 {
+  background-color: rgb(6 78 59 / 0.35);
+}
+html.dark .text-emerald-800,
+html.dark .text-emerald-700 {
+  color: #6ee7b7;
+}
+html.dark .ring-emerald-200 {
+  --tw-ring-color: rgb(16 185 129 / 0.35);
+}
+html.dark .bg-red-50 {
+  background-color: rgb(127 29 29 / 0.35);
+}
+html.dark .border-red-200,
+html.dark .border-red-300 {
+  border-color: rgb(248 113 113 / 0.35);
+}
+html.dark .text-red-700,
+html.dark .text-red-800 {
+  color: #fca5a5;
+}
+html.dark .bg-amber-50 {
+  background-color: rgb(120 53 15 / 0.35);
+}
+html.dark .border-amber-300 {
+  border-color: rgb(251 191 36 / 0.35);
+}
+html.dark .text-amber-800,
+html.dark .text-amber-900 {
+  color: #fde68a;
 }
 
 /* Reusable component classes (Tailwind v4 utilities, so they work with @apply and variants). */
@@ -58,19 +126,19 @@
 }
 
 @utility btn-primary {
-  @apply btn bg-brand-600 text-white hover:bg-brand-700;
+  @apply btn bg-brand-600 text-white hover:bg-brand-700 dark:bg-[#2563eb] dark:hover:bg-[#1d4ed8];
 }
 
 @utility btn-outline {
-  @apply btn border border-brand-600 bg-white text-brand-600 hover:bg-brand-50;
+  @apply btn border border-brand-600 bg-panel text-brand-600 hover:bg-brand-50 dark:border-[#60a5fa] dark:text-[#60a5fa];
 }
 
 @utility btn-ghost {
-  @apply btn text-brand-600 hover:bg-brand-50;
+  @apply btn text-brand-600 hover:bg-brand-50 dark:text-[#60a5fa];
 }
 
 @utility btn-danger {
-  @apply btn border border-red-300 bg-white text-red-700 hover:bg-red-50;
+  @apply btn border border-red-300 bg-panel text-red-700 hover:bg-red-50 dark:border-red-400/40 dark:text-red-300 dark:hover:bg-red-950/50;
 }
 
 @utility btn-lg {
@@ -78,15 +146,15 @@
 }
 
 @utility link {
-  @apply font-semibold text-brand-600 underline-offset-2 hover:text-brand-700 hover:underline;
+  @apply font-semibold text-brand-600 underline-offset-2 hover:text-brand-700 hover:underline dark:text-[#60a5fa] dark:hover:text-[#93c5fd];
 }
 
 @utility input {
-  @apply w-full rounded-md border border-[#8c95a8] bg-white px-3 py-2.5 text-ink placeholder:text-muted outline-none transition-shadow focus:border-brand-600 focus:ring-2 focus:ring-brand-200 aria-invalid:border-red-600 aria-invalid:ring-red-100;
+  @apply w-full rounded-md border border-input-border bg-panel px-3 py-2.5 text-ink placeholder:text-muted outline-none transition-shadow focus:border-brand-600 focus:ring-2 focus:ring-brand-200 aria-invalid:border-red-600 aria-invalid:ring-red-100;
 }
 
 @utility card {
-  @apply rounded-lg border border-line bg-white;
+  @apply rounded-lg border border-line bg-panel;
 }
 
 @utility chip {

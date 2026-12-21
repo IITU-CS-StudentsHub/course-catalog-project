@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ChevronDown, Heart, LogOut, Menu, Search, Settings, ShieldCheck, Sparkles, User, X } from "lucide-react";
 import Logo from "@/components/Logo";
+import ThemeToggle, { type Theme } from "@/components/ThemeToggle";
 import { logout } from "@/app/account/actions";
 import { cx } from "@/lib/cx";
 
@@ -62,11 +63,12 @@ function SearchBox({ id, className }: { id: string; className?: string }) {
         key={current}
         name="q"
         type="search"
+        autoComplete="off"
         defaultValue={current}
         minLength={2}
         maxLength={100}
         placeholder="What do you want to learn?"
-        className="h-11 w-full rounded-full border border-[#8c95a8] bg-white pl-5 pr-14 text-[15px] text-ink placeholder:text-muted outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-200"
+        className="h-11 w-full rounded-full border border-input-border bg-panel pl-5 pr-14 text-[15px] text-ink placeholder:text-muted outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-200"
       />
       <button
         type="submit"
@@ -79,7 +81,7 @@ function SearchBox({ id, className }: { id: string; className?: string }) {
   );
 }
 
-export default function SiteHeader({ user }: { user: HeaderUser }) {
+export default function SiteHeader({ user, initialTheme }: { user: HeaderUser; initialTheme: Theme }) {
   const pathname = usePathname();
   const [exploreOpen, setExploreOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
@@ -103,7 +105,7 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
     );
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/85">
+    <header className="sticky top-0 z-40 border-b border-line bg-panel/95 backdrop-blur supports-[backdrop-filter]:bg-panel/85">
       <div className="container-page flex h-[68px] items-center gap-3 lg:gap-5">
         <Logo />
 
@@ -118,7 +120,7 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
             Explore <ChevronDown className={cx("h-4 w-4 transition-transform", exploreOpen && "rotate-180")} aria-hidden />
           </button>
           {exploreOpen && (
-            <div id="explore-menu" className="absolute left-0 top-full mt-2 w-80 rounded-lg border border-line bg-white p-2 shadow-[var(--shadow-card-hover)]">
+            <div id="explore-menu" className="absolute left-0 top-full mt-2 w-80 rounded-lg border border-line bg-panel p-2 shadow-[var(--shadow-card-hover)]">
               <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted">Explore by level</p>
               <ul>
                 {EXPLORE.map((item) => (
@@ -139,6 +141,7 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
         </Suspense>
 
         <nav aria-label="Main" className="ml-auto hidden items-center gap-1 md:flex">
+          <ThemeToggle initialTheme={initialTheme} />
           {user ? (
             <>
               <Link href="/my-courses" className={navLink("/my-courses")}>
@@ -164,7 +167,7 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
                   <ChevronDown className="h-4 w-4 text-muted" aria-hidden />
                 </button>
                 {userOpen && (
-                  <div id="user-menu" className="absolute right-0 top-full mt-2 w-64 rounded-lg border border-line bg-white py-2 shadow-[var(--shadow-card-hover)]">
+                  <div id="user-menu" className="absolute right-0 top-full mt-2 w-64 rounded-lg border border-line bg-panel py-2 shadow-[var(--shadow-card-hover)]">
                     <div className="border-b border-line px-4 pb-3">
                       <p className="truncate font-semibold">{user.name ?? "Administrator"}</p>
                       <p className="truncate text-sm text-muted">{user.email}</p>
@@ -221,16 +224,19 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
           )}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => setMobileOpen((v) => !v)}
-          aria-expanded={mobileOpen}
-          aria-controls="mobile-menu"
-          aria-label={mobileOpen ? "Close menu" : "Open menu"}
-          className="ml-auto rounded-md p-2 text-ink hover:bg-surface md:hidden"
-        >
-          {mobileOpen ? <X className="h-6 w-6" aria-hidden /> : <Menu className="h-6 w-6" aria-hidden />}
-        </button>
+        <div className="ml-auto flex items-center gap-2 md:hidden">
+          <ThemeToggle initialTheme={initialTheme} />
+          <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-menu"
+            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            className="rounded-md p-2 text-ink hover:bg-surface"
+          >
+            {mobileOpen ? <X className="h-6 w-6" aria-hidden /> : <Menu className="h-6 w-6" aria-hidden />}
+          </button>
+        </div>
       </div>
 
       <div className="container-page pb-3 md:hidden">
@@ -240,7 +246,7 @@ export default function SiteHeader({ user }: { user: HeaderUser }) {
       </div>
 
       {mobileOpen && (
-        <div id="mobile-menu" className="border-t border-line bg-white md:hidden">
+        <div id="mobile-menu" className="border-t border-line bg-panel md:hidden">
           <nav aria-label="Mobile" className="container-page flex flex-col py-3">
             <p className="px-3 pb-1 pt-1 text-xs font-semibold uppercase tracking-wide text-muted">Explore</p>
             {EXPLORE.map((item) => (
