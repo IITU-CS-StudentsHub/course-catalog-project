@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Award } from "lucide-react";
+import CertificateButton from "@/components/CertificateButton";
 import LessonPlayer, { LessonEnrollButton } from "@/components/LessonPlayer";
 import ProgressBar from "@/components/ProgressBar";
 import { apiFetch, apiJson, ApiError, readProblem } from "@/lib/api";
 import { getCourse, lessonPath } from "@/lib/courses";
 import { verifySession } from "@/lib/dal";
 import { clock } from "@/lib/format";
-import type { CourseProgress, LessonDetail, LessonPublic } from "@/lib/types";
+import type { CertificateRecord, CourseProgress, LessonDetail, LessonPublic } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Course lesson" };
 
@@ -35,9 +37,15 @@ export default async function LessonPage({ params, searchParams }: PageProps<"/c
   if (!needsEnrollment && !response.ok) throw new ApiError(response.status, await readProblem(response));
   const details = needsEnrollment ? null : (await response.json()) as LessonDetail;
   if (details && details.courseId !== course.id) notFound();
-  const position = details?.hasVideo && progress.totalLessons > 0
-    ? await apiJson<{ positionSeconds: number }>(`/lessons/${lessonId}/position`, { token })
-    : null;
+  const [position, certificates] = await Promise.all([
+    details?.hasVideo && progress.totalLessons > 0
+      ? apiJson<{ positionSeconds: number }>(`/lessons/${lessonId}/position`, { token })
+      : null,
+    progress.percent === 100 && user.studentId !== null
+      ? apiJson<CertificateRecord[]>("/certificates/me", { token })
+      : [],
+  ]);
+  const certificate = certificates.find((item) => item.courseId === course.id) ?? null;
   const resume = position && {
     seconds: Math.min(requestedTime ?? position.positionSeconds, lesson.durationSeconds),
     maxSeconds: lesson.durationSeconds,
@@ -62,13 +70,38 @@ export default async function LessonPage({ params, searchParams }: PageProps<"/c
         <>
           <LessonPlayer
             key={`${lesson.id}:${requestedTime ?? ""}`}
+            courseId={course.id}
             title={lesson.title}
             lessonId={lesson.id}
             completed={progress.totalLessons > 0 ? progress.completedLessonIds.includes(lesson.id) : null}
             resume={resume}
             hasPoster={details.hasPoster}
+            courseCompleted={progress.percent === 100}
           />
           <ProgressBar {...progress} />
+          {progress.percent === 100 && user.studentId !== null && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-4 rounded-lg bg-emerald-50 p-4 ring-1 ring-emerald-200">
+              <div className="flex items-center gap-3">
+                <Award className="h-6 w-6 shrink-0 text-emerald-800" aria-hidden />
+                <div>
+                  <p className="font-bold text-emerald-800">Course completed — your certificate is ready!</p>
+                  <p className="text-sm text-ink-soft">View your verifiable certificate page or download it as a PDF.</p>
+                </div>
+              </div>
+              {certificate ? (
+                <div className="flex flex-wrap gap-2">
+                  <Link href={`/certificates/${encodeURIComponent(certificate.code)}`} className="btn-primary">
+                    View certificate
+                  </Link>
+                  <a href={`/api/certificates/${encodeURIComponent(certificate.code)}/pdf`} className="btn-outline">
+                    Download PDF
+                  </a>
+                </div>
+              ) : (
+                <CertificateButton courseId={course.id} />
+              )}
+            </div>
+          )}
           {details.description && <p className="whitespace-pre-line text-ink-soft">{details.description}</p>}
         </>
       ) : (
