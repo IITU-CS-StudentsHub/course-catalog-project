@@ -24,7 +24,7 @@ PY
 
 Set `DEPLOY_DOMAIN` to the website hostname, such as `catalog.example.com`, and `API_DOMAIN` to the API hostname, such as `api.catalog.example.com`. Enter hostnames without a scheme or path. Set `ADMIN_EMAIL`. The generated database password uses URL-safe characters because Compose assembles the connection URL. Keep `.env.production` on the server. `SECRET_KEY` must remain stable across redeploys so signed access tokens stay valid.
 
-The first start applies migrations and creates the configured administrator on an empty database. The production database starts with an empty catalog. Use the admin panel to add courses and videos. The bootstrap password applies when the account is first created. Changing the setting later leaves the existing account password in place.
+The first start applies migrations and creates the configured administrator on an empty database. The production database starts with an empty catalog. Use the admin panel to add courses and videos, or populate the defense catalog with the idempotent `seed_prod.py` script below (it seeds courses, tags, video lessons, posters, transcripts, embeddings, reviews and analytics history **without** creating any demo user accounts or passwords, keeping `SEC-11` intact). The bootstrap password applies when the account is first created. Changing the setting later leaves the existing account password in place.
 
 ```bash
 compose_prod() {
@@ -35,6 +35,8 @@ compose_prod config --quiet
 compose_prod up -d --build --wait
 compose_prod ps
 compose_prod exec -T api alembic check
+# Optional: populate the public catalog for the defense (idempotent, no demo accounts)
+compose_prod exec -T api python seed_prod.py
 ```
 
 The public API and WebSocket URLs are built into the Next.js bundle. After changing the hostname, rebuild with `compose_prod up -d --build --wait`.
