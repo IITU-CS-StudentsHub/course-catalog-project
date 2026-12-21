@@ -3,6 +3,7 @@ import { Heart, Star, Users } from "lucide-react";
 import CourseThumb from "@/components/CourseThumb";
 import FavoriteButton from "@/components/FavoriteButton";
 import { LogoMark } from "@/components/Logo";
+import { humanDuration, plural } from "@/lib/format";
 import type { Course } from "@/lib/types";
 
 const LEVEL_LABEL: Record<Course["level"], string> = {
@@ -22,7 +23,7 @@ export default function CourseCard({
     <Tag className="relative h-full">
       <Link
         href={`/courses/${course.id}`}
-        className="group flex h-full flex-col overflow-hidden rounded-lg border border-line bg-white shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+        className="group flex h-full flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]"
       >
         <div className="p-2 pb-0">
           <CourseThumb id={course.id} className="aspect-[16/9] w-full rounded-md" />
@@ -58,7 +59,7 @@ export default function CourseCard({
             )}
             <p className="text-sm text-muted">
               {levelLabel(course.level)} · {course.isElective ? "Elective" : "Required"} · {course.credits} credits
-              {course.lessonsCount > 0 && ` · ${course.lessonsCount} ${course.lessonsCount === 1 ? "lesson" : "lessons"}`}
+              {course.lessonsCount > 0 && ` · ${plural(course.lessonsCount, "lesson")} · ${humanDuration(course.durationSeconds)}`}
             </p>
           </div>
         </div>
