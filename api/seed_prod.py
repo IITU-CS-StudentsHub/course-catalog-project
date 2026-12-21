@@ -580,6 +580,7 @@ def _slides_for_lesson(course_id: str, position: int, title: str, description: s
                 "Follow along with the examples and verify each step locally.",
             ),
             duration=45,
+            transcript=f"Lesson {position}: {title}. {description}",
         ),
         Slide(
             "Key Takeaways & Practice",
@@ -589,6 +590,7 @@ def _slides_for_lesson(course_id: str, position: int, title: str, description: s
                 "Continue to the next lesson to advance toward your course certificate.",
             ),
             duration=45,
+            transcript=f"In practice, apply the patterns from {title} and mark the lesson complete to track your course progress.",
         ),
     ]
 
@@ -745,10 +747,14 @@ def _seed_lessons(db: Session, *, regenerate: bool = False) -> tuple[int, list[t
 def _seed_transcripts(db: Session, seeded_lessons: list[tuple[int, str, int]], *, regenerate: bool = False) -> int:
     indexed = 0
     provider_available = True
+    lesson_meta = {
+        (cid, pos): (title, desc)
+        for cid, items in LESSONS.items()
+        for pos, (title, desc, _, _) in enumerate(items, start=1)
+    }
     for lesson_id, course_id, position in seeded_lessons:
-        slides = CHAPTER_SLIDES.get((course_id, position))
-        if not slides:
-            continue
+        title, description = lesson_meta[(course_id, position)]
+        slides = _slides_for_lesson(course_id, position, title, description)
         vtt = build_vtt(slides)
         lesson = db.get(Lesson, lesson_id)
         if lesson is None:

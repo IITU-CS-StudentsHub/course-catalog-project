@@ -91,8 +91,9 @@ async def ask(lesson_id: int, data: Question, db: SessionDep, user: CurrentUser)
     limit_ai(user)
     await run_in_threadpool(db.close)
     try:
-        vector, = await embed([data.question])
-        passages = await run_in_threadpool(transcripts.retrieve, db, lesson_id, vector)
+        overview = transcripts.is_overview_question(data.question)
+        vector = [] if overview else (await embed([data.question]))[0]
+        passages = await run_in_threadpool(transcripts.retrieve, db, lesson_id, vector, overview=overview)
         await run_in_threadpool(db.close)
         if not passages:
             return LessonAnswer(answer=NO_ANSWER, citations=[])
