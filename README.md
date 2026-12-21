@@ -4,7 +4,7 @@
 
 A university course catalog: guests browse courses, students register, enroll and track progress through video lessons, and administrators manage courses and upload lesson videos. Next.js 16 (App Router) fronts a FastAPI REST and GraphQL API with WebSocket updates and a PostgreSQL 18 database, all in Docker Compose.
 
-> **Status:** The repository includes a production Compose configuration for a VPS with an existing Nginx Proxy Manager instance. See the [deployment guide](docs/DEPLOYMENT.md), [implementation plan](docs/IMPLEMENTATION_PLAN.md), and [demo script](docs/DEMO.md).
+> **Live deployment (DEP-05):** https://course-catalog.nvtc.dev — deployed on a VPS behind Nginx Proxy Manager with `ENV=production` (`SEC-11`). See the [deployment guide](docs/DEPLOYMENT.md) and [demo script](docs/DEMO.md).
 
 ## Quick start
 
@@ -93,7 +93,9 @@ Run `docker compose exec -T api python reindex.py` after switching embedding mod
 
 ## Public deployment
 
-The [VPS deployment guide](docs/DEPLOYMENT.md) covers HTTPS, production settings, startup checks, and persistent data. Add the public HTTPS address here after deployment (DEP-05).
+- **Live application (HTTPS):** https://course-catalog.nvtc.dev
+
+Running with `ENV=production` (`SEC-11`): `/docs`, `/redoc`, `/openapi.json` and GraphQL introspection are disabled, demo accounts from this README do not exist, and persistent volumes retain the database and uploaded videos across restarts. See the [VPS deployment guide](docs/DEPLOYMENT.md) for setup, backup and catalog seeding (`seed_prod.py`).
 
 ## Documentation
 
