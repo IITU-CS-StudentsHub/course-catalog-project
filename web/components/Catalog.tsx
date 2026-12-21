@@ -157,7 +157,7 @@ export default function Catalog({
               <select
                 value={query.sort}
                 onChange={(e) => load({ ...query, sort: e.target.value as SortOrder, page: 1 })}
-                className="rounded-md border border-[#8c95a8] bg-white px-3 py-2 font-semibold text-ink focus:border-brand-600 focus:ring-2 focus:ring-brand-200 focus:outline-none"
+                className="rounded-md border border-input-border bg-panel px-3 py-2 font-semibold text-ink focus:border-brand-600 focus:ring-2 focus:ring-brand-200 focus:outline-none"
               >
                 <option value="popular">Most popular</option>
                 <option value="title">Title (A–Z)</option>

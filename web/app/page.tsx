@@ -29,10 +29,10 @@ export default async function Home() {
   return (
     <>
       {/* Hero */}
-      <section className="overflow-hidden bg-gradient-to-b from-brand-50 to-white">
+      <section className="overflow-hidden bg-gradient-to-b from-brand-50 to-canvas">
         <div className="container-page grid items-center gap-10 py-12 md:py-16 lg:grid-cols-2">
           <div className="flex flex-col gap-6">
-            <p className="inline-flex w-fit items-center gap-2 rounded-full bg-white px-3 py-1 text-sm font-semibold text-brand-700 shadow-[var(--shadow-card)]">
+            <p className="inline-flex w-fit items-center gap-2 rounded-full bg-panel px-3 py-1 text-sm font-semibold text-brand-700 shadow-[var(--shadow-card)]">
               <GraduationCap className="h-4 w-4" aria-hidden /> {popular.total} university courses
             </p>
             <h1 className="text-4xl font-bold leading-[1.1] tracking-tight text-ink sm:text-5xl lg:text-[56px]">
@@ -79,7 +79,7 @@ export default async function Home() {
             {heroCourses.map((course, i) => (
               <div
                 key={course.id}
-                className="absolute w-64 overflow-hidden rounded-xl border border-line bg-white shadow-[var(--shadow-card-hover)]"
+                className="absolute w-64 overflow-hidden rounded-xl border border-line bg-panel shadow-[var(--shadow-card-hover)]"
                 style={{ top: [24, 0, 232][i], left: [0, 296, 150][i], rotate: `${[-2, 2, -1][i]}deg` }}
               >
                 <CourseThumb id={course.id} className="h-28 w-full" />
@@ -106,7 +106,7 @@ export default async function Home() {
             <li key={l.level}>
               <Link
                 href={`/courses?level=${l.level}`}
-                className="group flex h-full items-center gap-4 rounded-lg border border-line bg-white p-5 shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+                className="group flex h-full items-center gap-4 rounded-lg border border-line bg-panel p-5 shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]"
               >
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-lg font-bold text-brand-700">
                   {i + 1}
@@ -171,7 +171,7 @@ export default async function Home() {
               <h2 className="text-[28px] font-bold leading-tight">Take the next step toward your goals</h2>
               <p className="mt-2 text-brand-100">Create a free account and enroll in your first course today.</p>
             </div>
-            <Link href="/register" className="btn btn-lg bg-white text-brand-700 hover:bg-brand-50">
+            <Link href="/register" className="btn btn-lg bg-white !text-[#00419e] hover:bg-brand-50 dark:hover:bg-white/90">
               Join for Free
             </Link>
           </div>

@@ -3,7 +3,7 @@ export function CardGridSkeleton({ count = 6 }: { count?: number }) {
   return (
     <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" aria-hidden>
       {Array.from({ length: count }, (_, i) => (
-        <li key={i} className="overflow-hidden rounded-lg border border-line bg-white">
+        <li key={i} className="overflow-hidden rounded-lg border border-line bg-panel">
           <div className="m-2 aspect-[16/9] animate-pulse rounded-md bg-surface" />
           <div className="flex flex-col gap-3 p-4">
             <div className="h-3 w-1/3 animate-pulse rounded bg-surface" />
