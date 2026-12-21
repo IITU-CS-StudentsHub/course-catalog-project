@@ -4,11 +4,12 @@ import hashlib
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 import services
 from config import settings
+from db import SessionLocal
 from embeddings import embed, embedding_model
 from models import Lesson, LessonTranscriptChunk
 
@@ -134,3 +135,33 @@ def retrieve(db: Session, lesson_id: int, vector: list[float]) -> list[dict]:
         .order_by(distance, chunk.chunk_index).limit(4),
     ).mappings()
     return [dict(row) for row in rows]
+
+
+async def reindex_all() -> int:
+    model = embedding_model()
+    with SessionLocal() as db:
+        lessons = db.execute(
+            select(Lesson.id, Lesson.transcript_text).where(Lesson.transcript_text.is_not(None))
+        ).all()
+        indexed_counts = dict(
+            db.execute(
+                select(LessonTranscriptChunk.lesson_id, func.count())
+                .where(LessonTranscriptChunk.model == model)
+                .group_by(LessonTranscriptChunk.lesson_id)
+            ).all()
+        )
+    pending = [(lesson_id, text) for lesson_id, text in lessons if text and indexed_counts.get(lesson_id, 0) == 0]
+    count = 0
+    for lesson_id, text in pending:
+        try:
+            cues = chunks(text)
+        except InvalidTranscript:
+            continue
+        vectors = await create_vectors(cues)
+        with SessionLocal() as db:
+            lesson = db.get(Lesson, lesson_id)
+            if lesson is None or lesson.transcript_text != text:
+                continue
+            replace(db, lesson_id, text, cues, vectors)
+            count += 1
+    return count

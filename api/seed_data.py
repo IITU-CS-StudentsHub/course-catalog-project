@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 import transcripts
 import video_storage
+from ai_provider import AIUnavailable
 from config import settings
 from db import SessionLocal
 from logs import setup_logging
@@ -269,14 +270,20 @@ def seed_demo(db: Session) -> None:
     copied = seed_lessons(db, student_ids)
     seed_feature_reads(db, student_ids)
     db.commit()
-    if settings.ai_mode == "mock":
-        sample_lesson = db.scalar(select(Lesson).where(
-            Lesson.course_id == "modern-frontend", Lesson.position == 1,
-        ).order_by(Lesson.id).limit(1))
-        if sample_lesson and sample_lesson.transcript_text is None:
-            transcript = (SEED_DIR / "frontend-intro.vtt").read_text(encoding="utf-8")
-            cues = transcripts.chunks(transcript)
-            transcripts.replace(db, sample_lesson.id, transcript, cues, asyncio.run(transcripts.create_vectors(cues)))
+    sample_lesson = db.scalar(select(Lesson).where(
+        Lesson.course_id == "modern-frontend", Lesson.position == 1,
+    ).order_by(Lesson.id).limit(1))
+    if sample_lesson and sample_lesson.transcript_text is None:
+        transcript = (SEED_DIR / "frontend-intro.vtt").read_text(encoding="utf-8")
+        cues = transcripts.chunks(transcript)
+        try:
+            vectors = asyncio.run(transcripts.create_vectors(cues))
+        except AIUnavailable:
+            sample_lesson.transcript_text = transcript
+            db.commit()
+            log.warning("saved demo transcript without vectors (embedding provider unavailable)")
+        else:
+            transcripts.replace(db, sample_lesson.id, transcript, cues, vectors)
     lessons = sum(len(v) for v in LESSONS.values())
     log.info(
         "demo data ready: %d courses, %d students, %d accounts, %d lessons (%d video files copied)",
