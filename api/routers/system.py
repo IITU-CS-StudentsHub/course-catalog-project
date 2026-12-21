@@ -3,13 +3,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from db import get_db
 from models import Course, Enrollment
+from problem import ApiError
 from schemas import CourseStats, HealthOut, errors
 
 router = APIRouter()
@@ -27,7 +27,7 @@ def health(db: SessionDep):
     try:
         db.execute(text("SELECT 1"))
     except SQLAlchemyError:
-        return JSONResponse({"status": "unavailable"}, status_code=503)
+        raise ApiError(503, "service-unavailable", "The database is temporarily unavailable") from None
     return {"status": "ok"}
 
 
