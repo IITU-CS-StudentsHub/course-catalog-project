@@ -37,7 +37,7 @@ export default async function CoursePage({ params }: { params: Params }) {
   let enrollmentId: number | null = null;
   let progress: CourseProgress | null = null;
   let ownReview: OwnReview | null = null;
-  let hasCertificate = false;
+  let certificate: CertificateRecord | null = null;
   if (session.status === "ok" && session.user.studentId !== null) {
     const mine = await apiJson<EnrollmentDetail[]>(`/students/${session.user.studentId}/enrollments`, {
       token: session.token,
@@ -51,7 +51,7 @@ export default async function CoursePage({ params }: { params: Params }) {
         apiJson<CertificateRecord[]>("/certificates/me", options),
       ]);
       progress = currentProgress;
-      hasCertificate = certificates.some((certificate) => certificate.courseId === course.id);
+      certificate = certificates.find((item) => item.courseId === course.id) ?? null;
       if (review.ok) ownReview = (await review.json()) as OwnReview;
       else if (![403, 404].includes(review.status)) throw new ApiError(review.status, await readProblem(review));
     }
@@ -117,7 +117,7 @@ export default async function CoursePage({ params }: { params: Params }) {
               signedIn={user !== null}
               canEnroll={user === null || hasStudentProfile}
               canLike={canLike}
-              hasCertificate={hasCertificate}
+              hasCertificate={certificate !== null}
               initialEnrollmentId={enrollmentId}
             />
             {favoriteIds && <FavoriteButton courseId={course.id} saved={favoriteIds.has(course.id)} />}
@@ -184,7 +184,20 @@ export default async function CoursePage({ params }: { params: Params }) {
                         {progress.completedLessons ? "Continue" : "Start course"}
                       </Link>
                     )}
-                    {progress.percent === 100 && <CertificateButton courseId={course.id} />}
+                    {progress.percent === 100 && (
+                      certificate ? (
+                        <div className="flex flex-wrap gap-2">
+                          <Link href={`/certificates/${encodeURIComponent(certificate.code)}`} className="btn-primary">
+                            View certificate
+                          </Link>
+                          <a href={`/api/certificates/${encodeURIComponent(certificate.code)}/pdf`} className="btn-outline">
+                            Download PDF
+                          </a>
+                        </div>
+                      ) : (
+                        <CertificateButton courseId={course.id} />
+                      )
+                    )}
                   </div>
                 )}
                 <ol className="mt-4 divide-y divide-line rounded-lg border border-line">
