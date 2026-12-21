@@ -1,21 +1,22 @@
 """Idempotent production catalog seed for the live defense (SEC-11 safe).
 
-Populates courses, tags, video lessons with posters, indexed WebVTT transcripts,
-course embeddings, and historical read-only activity (reviews & analytics data)
-WITHOUT creating any `users` login accounts or demo passwords.
+Populates courses, tags, slide-presentation video lessons with posters,
+synchronized multi-chapter WebVTT transcripts, course embeddings, and historical
+read-only activity (reviews & analytics data) WITHOUT creating any `users` login
+accounts or demo passwords.
 
 Run explicitly on a production deployment after migrations and `bootstrap_admin`:
     python seed_prod.py
+    python seed_prod.py --regenerate-videos   # replace existing seeded clips & transcripts
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
-import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -39,11 +40,11 @@ from models import (
     Tag,
     User,
 )
-from video_processing import Metadata, inspect
+from seed_media import Slide, build_vtt, render_slide_video
+from video_processing import inspect
 
 log = logging.getLogger("seed.prod")
 
-SEED_DIR = Path(__file__).resolve().parent / "seed"
 PROD_NAMESPACE = uuid.UUID("a4b9c2e1-5d83-4f10-8a72-9c3e1b7f4022")
 
 # (id, title, description, credits, is_elective, likes, level)
@@ -162,6 +163,8 @@ COURSES: list[tuple[str, str, str, int, bool, int, str]] = [
     ),
 ]
 
+COURSE_TITLES: dict[str, str] = {cid: title for cid, title, *_ in COURSES}
+
 TAGS: dict[str, tuple[str, list[str]]] = {
     "web": ("Web development", ["modern-frontend", "backend-fastapi", "api-design", "web-security"]),
     "python": ("Python", ["backend-fastapi", "python-basics", "ai-integration", "machine-learning"]),
@@ -176,79 +179,419 @@ TAGS: dict[str, tuple[str, list[str]]] = {
 # course_id -> list[(title, description, is_preview, kind)]
 LESSONS: dict[str, list[tuple[str, str, bool, str]]] = {
     "modern-frontend": [
-        ("Welcome and course overview", "What we build in this course and how the lessons fit together.", True, "mp4"),
+        ("Welcome and course overview", "What we build in this course and how React 19 and Next.js fit together.", True, "mp4"),
         ("React components and props", "Split a page into reusable components and pass typed data with props.", False, "mp4"),
         ("Server and Client Components", "When code runs on the server, when in the browser, and why it matters.", False, "mp4"),
         ("Routing with the App Router", "Layouts, dynamic segments, error boundaries and loading states in Next.js.", False, "mp4"),
     ],
     "backend-fastapi": [
-        ("Your first FastAPI endpoint", "Structure routers, services and automatic OpenAPI documentation.", True, "mp4"),
-        ("Validation with Pydantic v2", "Describe request schemas and return RFC 9457 Problem Details on 422.", False, "mp4"),
+        ("Your first FastAPI endpoint", "Structure routers, shared services and RFC 9457 error handling.", True, "mp4"),
+        ("Validation with Pydantic v2", "Describe request schemas and return clear 422 Problem Details errors.", False, "mp4"),
         ("Dependencies and transactions", "Share business logic between REST and GraphQL with safe commits.", False, "mp4"),
     ],
     "ai-integration": [
-        ("What large language models can do", "Overview of practical LLM workflows in production web apps.", True, "mp4"),
+        ("What large language models can do", "Practical LLM workflows: prompts, structured outputs, pgvector and RAG.", True, "mp4"),
         ("Prompts as versioned files", "Keep system prompts out of code and pass untrusted user text as data.", False, "mp4"),
         ("Structured output validation", "Validate model responses with Pydantic schemas and handle retries.", False, "mp4"),
         ("Embeddings and semantic search", "Store pgvector embeddings and rank results by cosine similarity.", False, "mp4"),
         ("Retrieval-augmented generation", "Ground answers strictly in retrieved catalog records with citations.", False, "webm"),
     ],
     "web-security": [
-        ("Passwords and Argon2id", "Follow NIST SP 800-63B-4: long passphrases, Argon2id hashing and rate limits.", True, "mp4"),
+        ("Passwords and Argon2id", "NIST SP 800-63B-4 passphrases, cookies, CSP nonces and safe uploads.", True, "mp4"),
         ("Sessions, Cookies and CSRF", "Use HttpOnly Secure SameSite cookies and strict Origin verification.", False, "mp4"),
         ("Content Security Policy with nonces", "Eliminate inline script XSS with per-request CSP nonces.", False, "mp4"),
         ("Safe file uploads and Range delivery", "Verify magic bytes, stream uploads with size limits and serve via UUIDs.", False, "mp4"),
     ],
     "databases-postgresql": [
-        ("Tables, keys and constraints", "Enforce data integrity directly in PostgreSQL with CHECK and UNIQUE.", True, "mp4"),
+        ("Tables, keys and constraints", "Enforce integrity with CHECK, UNIQUE, indexes and Alembic migrations.", True, "mp4"),
         ("Joins, CTEs and aggregates", "Avoid N+1 queries using SQL aggregates and single-query analytics.", False, "mp4"),
         ("Alembic migrations in production", "Evolve live schemas cleanly with zero-drift migration checks.", False, "mp4"),
     ],
     # Short 2-lesson course ready for the live certificate demonstration at the defense.
     "git-collaboration": [
-        ("Feature branches and pull requests", "Keep main protected with focused pull requests and peer review.", True, "mp4"),
+        ("Feature branches and pull requests", "Branching discipline, peer review, GitHub Actions CI and releases.", True, "mp4"),
         ("Continuous integration checks", "Run automated linters, builds, migrations and integration suites on every PR.", False, "mp4"),
     ],
 }
 
-TRANSCRIPTS: dict[tuple[str, int], str] = {
-    ("modern-frontend", 1): (SEED_DIR / "frontend-intro.vtt").read_text(encoding="utf-8"),
-    ("backend-fastapi", 1): (
-        "WEBVTT\n\n"
-        "00:00:00.000 --> 00:00:02.500\n"
-        "FastAPI separates HTTP routers from the shared services layer and validates payloads with Pydantic.\n\n"
-        "00:00:02.500 --> 00:00:05.000\n"
-        "Every error returns RFC 9457 Problem Details so clients can display exact field-level messages.\n"
-    ),
-    ("ai-integration", 1): (
-        "WEBVTT\n\n"
-        "00:00:00.000 --> 00:00:02.500\n"
-        "Semantic search encodes course descriptions into pgvector embeddings and ranks by cosine similarity.\n\n"
-        "00:00:02.500 --> 00:00:05.000\n"
-        "Retrieval-augmented generation answers only from retrieved sources and refuses off-topic questions.\n"
-    ),
-    ("web-security", 1): (
-        "WEBVTT\n\n"
-        "00:00:00.000 --> 00:00:02.500\n"
-        "Store passwords with Argon2id, enforce 15 to 128 characters without composition rules, and rate limit sign-ins.\n\n"
-        "00:00:02.500 --> 00:00:05.000\n"
-        "Keep JWT tokens inside HttpOnly Secure cookies so browser JavaScript never accesses credentials.\n"
-    ),
-    ("databases-postgresql", 1): (
-        "WEBVTT\n\n"
-        "00:00:00.000 --> 00:00:02.500\n"
-        "Define CHECK constraints, UNIQUE indexes and deliberate ON DELETE foreign keys inside PostgreSQL.\n\n"
-        "00:00:02.500 --> 00:00:05.000\n"
-        "Use SQL aggregates and DataLoaders to eliminate N+1 query bottlenecks in catalog and learning views.\n"
-    ),
-    ("git-collaboration", 1): (
-        "WEBVTT\n\n"
-        "00:00:00.000 --> 00:00:02.500\n"
-        "Protect the main branch by merging changes only through reviewed pull requests linked to requirement IDs.\n\n"
-        "00:00:02.500 --> 00:00:05.000\n"
-        "GitHub Actions verifies linting, builds, Alembic migrations and end-to-end tests before every merge.\n"
-    ),
+# 4 chapters x 65s = 4m20s each -> 4 distinct indexed chunks at 0:00, 1:05, 2:10, 3:15!
+CHAPTER_SLIDES: dict[tuple[str, int], list[Slide]] = {
+    ("modern-frontend", 1): [
+        Slide(
+            "Course Overview & Architecture",
+            (
+                "Build a full-stack university catalog with Next.js 16 and React 19.",
+                "Server Components fetch catalog data directly with zero client JS overhead.",
+                "Strict TypeScript, Tailwind CSS v4 and accessible UI states throughout.",
+            ),
+            duration=65,
+            transcript=(
+                "In this opening chapter we outline the Modern Frontend architecture built with Next.js 16 "
+                "and React 19. Server Components fetch public and authenticated data on the server, "
+                "keeping bundles lean while TypeScript strict mode catches contract errors early."
+            ),
+        ),
+        Slide(
+            "Reusable React Components & Props",
+            (
+                "Decompose pages into focused, typed components like CourseCard and ProgressBar.",
+                "Pass read-only props downward and lift shared state only when needed.",
+                "Render all user-supplied text as React text nodes to prevent XSS.",
+            ),
+            duration=65,
+            transcript=(
+                "The frontend builds a web interface using reusable React components and strongly typed props. "
+                "Breaking pages into small components keeps markup readable, and rendering user descriptions "
+                "as plain text protects the application against cross-site scripting."
+            ),
+        ),
+        Slide(
+            "Server vs Client Components",
+            (
+                "Keep pages as Server Components by default; add 'use client' only at leaves.",
+                "Client Components handle filters, forms, WebSocket counters and the video player.",
+                "Server Actions and Route Handlers attach Bearer JWTs without exposing them to JS.",
+            ),
+            duration=65,
+            transcript=(
+                "Server Components run exclusively on the server and read HttpOnly session cookies safely. "
+                "Client Components are reserved for interactive browser controls such as catalog filters, "
+                "real-time WebSocket subscriptions, video playback and form validation."
+            ),
+        ),
+        Slide(
+            "Next.js App Router & Loading States",
+            (
+                "Organize routes with nested layouts, dynamic [id] segments and route groups.",
+                "Provide loading.tsx skeletons, error.tsx retry boundaries and not-found.tsx.",
+                "proxy.ts adds per-request CSP nonces and early guest redirects.",
+            ),
+            duration=65,
+            transcript=(
+                "Next.js App Router routes connect pages through nested layouts and dynamic segments. "
+                "Dedicated loading skeletons, error boundaries with retry actions and not-found pages keep "
+                "navigation responsive even when the backend API is temporarily unavailable."
+            ),
+        ),
+    ],
+    ("backend-fastapi", 1): [
+        Slide(
+            "FastAPI Project Structure",
+            (
+                "Split HTTP endpoints into focused routers: courses, lessons, people and AI.",
+                "Inject SQLAlchemy sessions and authenticated users via FastAPI Depends.",
+                "Expose OpenAPI documentation in development and disable it in production.",
+            ),
+            duration=65,
+            transcript=(
+                "A clean FastAPI service separates HTTP routers from domain logic and database models. "
+                "Dependency injection supplies database sessions and verified user objects to each route, "
+                "while OpenAPI schemas are generated automatically in development mode."
+            ),
+        ),
+        Slide(
+            "Pydantic v2 Validation & 422 Errors",
+            (
+                "Validate query allowlists, bounds and camelCase JSON payloads with Pydantic v2.",
+                "Use extra='forbid' so clients cannot inject protected fields like likes or role.",
+                "Return structured field-level error lists for every 422 validation failure.",
+            ),
+            duration=65,
+            transcript=(
+                "Pydantic v2 validates request bodies, pagination bounds and Literal allowlists for sort "
+                "and level filters. Forbidding extra fields stops mass assignment, and validation failures "
+                "produce consistent 422 responses with field and message arrays."
+            ),
+        ),
+        Slide(
+            "Shared Services Layer (REST + GraphQL)",
+            (
+                "Keep all business rules and permission checks inside services.py.",
+                "Both REST routers and Strawberry GraphQL resolvers call the same functions.",
+                "Commit transactions atomically and emit WebSocket events only after commit.",
+            ),
+            duration=65,
+            transcript=(
+                "Putting registration, enrollment, course management and progress rules in services.py "
+                "ensures REST and GraphQL enforce identical invariants without duplicating checks. "
+                "Real-time WebSocket events are queued and broadcast only after database commits succeed."
+            ),
+        ),
+        Slide(
+            "RFC 9457 Problem Details",
+            (
+                "Every REST error (401, 403, 404, 409, 413, 415, 422, 429, 503) uses problem+json.",
+                "Mask internal tracebacks, SQL text and connection strings on 500 and 503.",
+                "Audit 401, 403 and 429 refusals to stdout as structured JSON lines.",
+            ),
+            duration=65,
+            transcript=(
+                "All API errors follow RFC 9457 Problem Details with application/problem+json media type "
+                "and stable problem type URLs. Server errors hide stack traces and SQL details, while "
+                "authentication and rate-limit refusals are logged as structured audit events."
+            ),
+        ),
+    ],
+    ("ai-integration", 1): [
+        Slide(
+            "OpenAI Responses API & Prompt Files",
+            (
+                "Store system instructions in versioned Markdown files under api/prompts/.",
+                "Send catalog data and untrusted user questions in separate user messages.",
+                "Provide a deterministic mock mode so local runs and CI need no paid API key.",
+            ),
+            duration=65,
+            transcript=(
+                "System prompts live in dedicated files under api/prompts instead of being concatenated "
+                "in Python code. User interests and questions are passed as separate data messages so "
+                "prompt injection attempts cannot override the response schema or leak instructions."
+            ),
+        ),
+        Slide(
+            "Structured Outputs & Reliability",
+            (
+                "Parse model output directly into Pydantic schemas via client.responses.parse.",
+                "Verify every returned courseId exists and exclude already-enrolled courses.",
+                "Enforce a 20-second timeout, at most one retry and a 10 req/min rate limit.",
+            ),
+            duration=65,
+            transcript=(
+                "Structured outputs validate recommendations against Pydantic models and check that "
+                "recommended course IDs exist in the catalog without duplicates. Provider timeouts "
+                "and upstream errors degrade gracefully to 503 ai-unavailable while the catalog stays online."
+            ),
+        ),
+        Slide(
+            "Embeddings & pgvector Semantic Search",
+            (
+                "Encode course title, description and level into 256-dim vectors in PostgreSQL.",
+                "Rank results by cosine similarity and filter with SEARCH_MIN_SCORE.",
+                "Track content_hash and model so reindex.py updates only stale vectors.",
+            ),
+            duration=65,
+            transcript=(
+                "Semantic search stores embeddings in PostgreSQL using pgvector and ranks courses by "
+                "descending cosine similarity without calling a chat model. Content hashes and model "
+                "names allow incremental reindexing whenever course descriptions change."
+            ),
+        ),
+        Slide(
+            "Grounded RAG & Hallucination Control",
+            (
+                "Retrieve up to 4 matching courses or transcript chunks above threshold.",
+                "If nothing matches, return a fixed refusal phrase without calling the LLM.",
+                "Intersect model-cited IDs with retrieved records and discard hallucinations.",
+            ),
+            duration=65,
+            transcript=(
+                "Retrieval-augmented generation passes only the top four retrieved courses or lesson "
+                "passages to the model. When no records pass the similarity threshold the server returns "
+                "a fixed message immediately, and any unverified citations from the model are discarded."
+            ),
+        ),
+    ],
+    ("web-security", 1): [
+        Slide(
+            "Passwords, Argon2id & Rate Limits",
+            (
+                "Hash passwords with Argon2id via pwdlib; enforce 15–128 chars with no composition rules.",
+                "Equalize login timing with DUMMY_HASH and return one uniform 401 message.",
+                "Limit failed sign-ins to 5 attempts per 15 minutes per email (429 + Retry-After).",
+            ),
+            duration=65,
+            transcript=(
+                "Following NIST SP 800-63B-4, accounts accept 15 to 128 character passphrases without "
+                "arbitrary composition rules and hash them with Argon2id. Login verifies a dummy hash "
+                "for unknown emails and rate-limits repeated failures with HTTP 429 and Retry-After."
+            ),
+        ),
+        Slide(
+            "Sessions, Cookies & CSRF Protection",
+            (
+                "Store JWTs strictly in HttpOnly, Secure, SameSite=Lax cookies—never localStorage.",
+                "Verify Origin against FRONTEND_ORIGIN on every state-changing Route Handler.",
+                "Restrict post-login next redirects to safe internal paths only.",
+            ),
+            duration=65,
+            transcript=(
+                "Session tokens live exclusively in HttpOnly Secure SameSite cookies read on the Next.js "
+                "server, so browser JavaScript never touches JWTs. State-changing Route Handlers validate "
+                "the Origin header against FRONTEND_ORIGIN, and login rejects external redirect URLs."
+            ),
+        ),
+        Slide(
+            "Content Security Policy with Nonces",
+            (
+                "Generate a fresh cryptographic nonce per request in proxy.ts.",
+                "Disallow unsafe-inline scripts; lock down object-src, base-uri and frame-ancestors.",
+                "Add X-Content-Type-Options: nosniff, Referrer-Policy and HSTS in production.",
+            ),
+            duration=65,
+            transcript=(
+                "Every HTML response carries a strict Content-Security-Policy with a per-request nonce, "
+                "blocking inline script injection while locking down object-src, base-uri and frame-ancestors. "
+                "Production deployments also send Strict-Transport-Security over HTTPS."
+            ),
+        ),
+        Slide(
+            "Safe Streaming File Uploads (SEC-14)",
+            (
+                "Check admin permissions BEFORE reading request.stream()—never buffer in memory.",
+                "Inspect magic bytes (ftyp for MP4, 1A 45 DF A3 for WebM), ignoring Content-Type.",
+                "Save under random UUID filenames outside static dirs and serve with HTTP Range.",
+            ),
+            duration=65,
+            transcript=(
+                "Video uploads verify admin authorization before streaming raw bytes in chunks against "
+                "MAX_VIDEO_MB. The server identifies MP4 and WebM strictly by file signature magic bytes, "
+                "ignores client filenames, writes to a temporary path and renames atomically to a UUID."
+            ),
+        ),
+    ],
+    ("databases-postgresql", 1): [
+        Slide(
+            "Tables, Keys & Database Constraints",
+            (
+                "Define CHECK, UNIQUE and explicit ON DELETE rules directly inside PostgreSQL.",
+                "Enforce lowercase emails, valid course slugs, positive credits and video invariants.",
+                "Use consistent constraint naming_convention so errors map reliably to 409/404.",
+            ),
+            duration=65,
+            transcript=(
+                "Data integrity belongs in PostgreSQL, not only in API schemas. CHECK constraints validate "
+                "slugs, durations, ratings and lowercase emails, while deliberate ON DELETE RESTRICT and "
+                "CASCADE foreign keys protect enrollments and clean up dependent lesson progress."
+            ),
+        ),
+        Slide(
+            "Indexes & Eliminating N+1 Queries",
+            (
+                "Index foreign keys, filter columns and sort fields for fast catalog queries.",
+                "Aggregate lesson counts, durations and ratings in SQL—<= 3 queries per catalog page.",
+                "Batch GraphQL progress and lesson lookups with Strawberry DataLoaders (<= 6 SQL).",
+            ),
+            duration=65,
+            transcript=(
+                "Indexes on foreign keys, level, likes and timestamps keep queries fast. Correlated SQL "
+                "subqueries and selectinload keep the catalog within three SQL queries, while Strawberry "
+                "DataLoaders keep My Learning progress within six queries for any number of enrollments."
+            ),
+        ),
+        Slide(
+            "SQL CTEs & Single-Query Analytics",
+            (
+                "Compute 30-day enrollment series with generate_series and Common Table Expressions.",
+                "Aggregate popular courses and top completed lessons inside PostgreSQL, not Python loops.",
+                "Back date-range queries with indexes on enrolled_at and completed_at.",
+            ),
+            duration=65,
+            transcript=(
+                "The admin analytics dashboard runs a single PostgreSQL CTE query combining generate_series "
+                "for zero-filled daily enrollment counts with grouped totals per course and top completed "
+                "lessons, supported by dedicated timestamp indexes."
+            ),
+        ),
+        Slide(
+            "Alembic Migrations in Production",
+            (
+                "Every schema change goes through versioned Alembic migrations.",
+                "Run alembic upgrade head on startup and verify alembic check in CI.",
+                "Zero drift between SQLAlchemy models and the live PostgreSQL schema.",
+            ),
+            duration=65,
+            transcript=(
+                "All tables, indexes and pgvector columns are managed through Alembic migrations. "
+                "Containers run alembic upgrade head automatically at startup, and continuous integration "
+                "runs alembic check on every pull request to verify zero schema drift."
+            ),
+        ),
+    ],
+    ("git-collaboration", 1): [
+        Slide(
+            "Branching Strategy & Protected Main",
+            (
+                "Keep main always green and deployable—never commit directly to main.",
+                "Create focused feature branches scoped to specific requirement IDs.",
+                "Write meaningful commit messages that explain what changed and why.",
+            ),
+            duration=65,
+            transcript=(
+                "Healthy team repositories protect the main branch so changes arrive only through "
+                "reviewed pull requests. Each branch focuses on a clear requirement ID and uses descriptive "
+                "commit messages rather than vague fixes."
+            ),
+        ),
+        Slide(
+            "Pull Requests & Peer Code Review",
+            (
+                "Describe what the PR solves, which requirements it covers and how to test it.",
+                "Require at least one teammate approval before merging into main.",
+                "Track tasks and ownership transparently on a shared board and TEAM.md.",
+            ),
+            duration=65,
+            transcript=(
+                "Effective pull requests stay small, document verification steps and reference specification "
+                "requirement numbers. Peer review catches permission bugs, missing states and schema edge "
+                "cases before they reach main."
+            ),
+        ),
+        Slide(
+            "Automated CI in GitHub Actions",
+            (
+                "Run ruff for Python and npm ci, lint and build for Next.js on every PR.",
+                "Start the full Docker Compose stack and run alembic check in CI.",
+                "Verify repeatability with two consecutive runs of check_all.py.",
+            ),
+            duration=65,
+            transcript=(
+                "GitHub Actions automates quality gates on every pull request and push to main: ruff "
+                "linting, Next.js production builds, Docker Compose startup, Alembic schema verification "
+                "and two full runs of the end-to-end check_all.py verification script."
+            ),
+        ),
+        Slide(
+            "Production Releases & Persistence",
+            (
+                "Deploy with ENV=production, HTTPS and secrets injected via platform environment.",
+                "Use named Docker volumes so PostgreSQL data and videos survive restarts.",
+                "Back up pg_dump and the video archive together before major upgrades.",
+            ),
+            duration=65,
+            transcript=(
+                "Production deployments disable OpenAPI docs and GraphQL introspection, enforce HTTPS "
+                "behind a reverse proxy and store database files and uploaded videos on named persistent "
+                "volumes so updates never lose learner progress or certificates."
+            ),
+        ),
+    ],
 }
+
+
+def _slides_for_lesson(course_id: str, position: int, title: str, description: str) -> list[Slide]:
+    custom = CHAPTER_SLIDES.get((course_id, position))
+    if custom:
+        return custom
+    return [
+        Slide(
+            title,
+            (
+                description,
+                "Review core concepts and how this lesson fits the course roadmap.",
+                "Follow along with the examples and verify each step locally.",
+            ),
+            duration=45,
+        ),
+        Slide(
+            "Key Takeaways & Practice",
+            (
+                f"Apply the patterns from '{title}' in your project.",
+                "Mark this lesson completed once you finish reviewing the material.",
+                "Continue to the next lesson to advance toward your course certificate.",
+            ),
+            duration=45,
+        ),
+    ]
+
 
 # Read-only learner profiles (NO `users` login accounts — SEC-11 compliant).
 ALUMNI_STUDENTS: list[tuple[str, str]] = [
@@ -328,12 +671,12 @@ REVIEWS: list[tuple[str, str, int, str]] = [
 ]
 
 
-def _seed_lessons(db: Session) -> tuple[int, list[tuple[int, str, int]]]:
-    copied = 0
+def _seed_lessons(db: Session, *, regenerate: bool = False) -> tuple[int, list[tuple[int, str, int]]]:
+    rendered = 0
     seeded_lessons: list[tuple[int, str, int]] = []
-    posters: dict[str, tuple[Path, Metadata]] = {}
 
     for course_id, items in LESSONS.items():
+        course_title = COURSE_TITLES[course_id]
         for position, (title, description, preview, kind) in enumerate(items, start=1):
             key = f"{uuid.uuid5(PROD_NAMESPACE, f'{course_id}/{position}').hex}.{kind}"
             existing = db.scalar(
@@ -345,27 +688,27 @@ def _seed_lessons(db: Session) -> tuple[int, list[tuple[int, str, int]]]:
                 seeded_lessons.append((existing.id, course_id, position))
                 continue
 
-            source = SEED_DIR / f"sample.{kind}"
+            slides = _slides_for_lesson(course_id, position, title, description)
             target = video_storage.path_for(key)
-            if not target.exists():
-                shutil.copyfile(source, target)
-                copied += 1
-
             poster_key = f"{key.rsplit('.', 1)[0]}.jpg"
             poster = video_storage.path_for(poster_key)
+
+            need_video = regenerate or not target.exists()
+            if need_video:
+                render_slide_video(target, kind, course_title, position, title, slides)
+                rendered += 1
+
             metadata = None
-            if not poster.exists():
+            if need_video or not poster.exists():
+                poster.unlink(missing_ok=True)
                 try:
-                    cached = posters.get(kind)
-                    if cached:
-                        previous, metadata = cached
-                        shutil.copyfile(previous, poster)
-                    else:
-                        metadata = asyncio.run(inspect(target, kind, poster))
-                        posters[kind] = (poster, metadata)
+                    metadata = asyncio.run(inspect(target, kind, poster))
                 except (OSError, ValueError, TimeoutError):
                     poster.unlink(missing_ok=True)
                     log.warning("poster could not be generated for %s lesson %d", course_id, position)
+
+            total_duration = metadata.duration if metadata else sum(s.duration for s in slides)
+            size = target.stat().st_size
 
             db.execute(
                 insert(Lesson)
@@ -374,11 +717,11 @@ def _seed_lessons(db: Session) -> tuple[int, list[tuple[int, str, int]]]:
                     position=position,
                     title=title,
                     description=description,
-                    duration_seconds=metadata.duration if metadata else 5,
+                    duration_seconds=total_duration,
                     is_preview=preview,
                     video_key=key,
                     video_type=kind,
-                    video_size=source.stat().st_size,
+                    video_size=size,
                     video_status="ready",
                     poster_key=poster_key if poster.exists() else None,
                     video_codec=metadata.codec if metadata else None,
@@ -388,40 +731,50 @@ def _seed_lessons(db: Session) -> tuple[int, list[tuple[int, str, int]]]:
             db.flush()
             lesson_row = db.scalar(select(Lesson).where(Lesson.video_key == key))
             if lesson_row is not None:
-                if poster.exists() and not lesson_row.poster_key:
-                    lesson_row.poster_key = poster_key
+                if need_video or (poster.exists() and not lesson_row.poster_key):
+                    lesson_row.duration_seconds = total_duration
+                    lesson_row.video_size = size
+                    lesson_row.poster_key = poster_key if poster.exists() else lesson_row.poster_key
                     if metadata:
                         lesson_row.video_codec = metadata.codec
-                        lesson_row.duration_seconds = metadata.duration
                 seeded_lessons.append((lesson_row.id, course_id, position))
 
-    return copied, seeded_lessons
+    return rendered, seeded_lessons
 
 
-def _seed_transcripts(db: Session, seeded_lessons: list[tuple[int, str, int]]) -> int:
+def _seed_transcripts(db: Session, seeded_lessons: list[tuple[int, str, int]], *, regenerate: bool = False) -> int:
     indexed = 0
+    provider_available = True
     for lesson_id, course_id, position in seeded_lessons:
-        vtt = TRANSCRIPTS.get((course_id, position))
-        if not vtt:
+        slides = CHAPTER_SLIDES.get((course_id, position))
+        if not slides:
             continue
+        vtt = build_vtt(slides)
         lesson = db.get(Lesson, lesson_id)
-        if lesson is None or lesson.transcript_text is not None:
+        if lesson is None:
+            continue
+        if not regenerate and lesson.transcript_text == vtt:
             continue
         cues = transcripts.chunks(vtt)
-        try:
-            vectors = asyncio.run(transcripts.create_vectors(cues))
-        except AIUnavailable:
-            log.warning(
-                "AI embedding provider unavailable (mode=%s); skipped transcript indexing for %s #%d",
-                settings.ai_mode, course_id, position,
-            )
-            return indexed
-        transcripts.replace(db, lesson.id, vtt, cues, vectors)
-        indexed += 1
+        if provider_available:
+            try:
+                vectors = asyncio.run(transcripts.create_vectors(cues))
+            except AIUnavailable:
+                provider_available = False
+                log.warning(
+                    "AI embedding provider unavailable (mode=%s); saving raw transcripts for later reindex",
+                    settings.ai_mode,
+                )
+            else:
+                transcripts.replace(db, lesson.id, vtt, cues, vectors)
+                indexed += 1
+                continue
+        lesson.transcript_text = vtt
+        db.commit()
     return indexed
 
 
-def seed_production(db: Session) -> None:
+def seed_production(db: Session, *, regenerate_videos: bool = False) -> None:
     now = datetime.now(UTC)
 
     db.execute(
@@ -450,7 +803,7 @@ def seed_production(db: Session) -> None:
         .on_conflict_do_nothing()
     )
 
-    copied, seeded_lessons = _seed_lessons(db)
+    rendered, seeded_lessons = _seed_lessons(db, regenerate=regenerate_videos)
 
     # Read-only alumni profiles for realistic reviews & analytics — NO rows in `users` (SEC-11).
     db.execute(
@@ -513,7 +866,7 @@ def seed_production(db: Session) -> None:
 
     db.commit()
 
-    indexed_transcripts = _seed_transcripts(db, seeded_lessons)
+    indexed_transcripts = _seed_transcripts(db, seeded_lessons, regenerate=regenerate_videos)
 
     try:
         indexed_courses = asyncio.run(reindex_courses())
@@ -526,17 +879,24 @@ def seed_production(db: Session) -> None:
 
     user_count = db.scalar(select(User.id).limit(1))
     log.info(
-        "production catalog ready: %d courses, %d tags, %d lessons (%d video files copied), "
+        "production catalog ready: %d courses, %d tags, %d lessons (%d slide videos rendered), "
         "%d transcripts indexed, %d courses indexed; demo users created: 0 (existing users present: %s)",
-        len(COURSES), len(TAGS), len(seeded_lessons), copied,
+        len(COURSES), len(TAGS), len(seeded_lessons), rendered,
         indexed_transcripts, indexed_courses, user_count is not None,
     )
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Seed production catalog data (SEC-11 safe).")
+    parser.add_argument(
+        "--regenerate-videos",
+        action="store_true",
+        help="Re-render seeded slide videos, posters and synchronized transcripts.",
+    )
+    args = parser.parse_args()
     setup_logging()
     with SessionLocal() as db:
-        seed_production(db)
+        seed_production(db, regenerate_videos=args.regenerate_videos)
 
 
 if __name__ == "__main__":
