@@ -4,7 +4,7 @@ A role is an area of responsibility, not a limit: every member must be able to e
 
 | Role | Member | Group | GitHub | Responsible for |
 |---|---|---|---|---|
-| Frontend | Томирис Иссабекова | IT3-2304 | [@tomiris-dev](https://github.com/tomiris-dev) | Next.js pages, forms and states, session (cookie, `proxy.ts`, DAL), security headers, player and upload UI, live counters, AI page |
+| Frontend | Томирис Исабекова | IT3-2304 | [@tomiris-dev](https://github.com/tomiris-dev) | Next.js pages, forms and states, session (cookie, `proxy.ts`, DAL), security headers, player and upload UI, live counters, AI page |
 | Backend | Аханов Алишер | IT3-2304 | [@tixx111](https://github.com/tixx111) | REST and GraphQL, `services.py`, errors, video upload and delivery, WebSocket, API permissions |
 | Data & Security | Жанел Арыстамбаева | IT3-2304 | [@janele9](https://github.com/janele9) | Schema and migrations, registration and sign-in, attempt limiting, permissions, lesson and embedding tables |
 | DevOps & AI | Максим Новиков | IT3-2304 | [@maxnovitech](https://github.com/maxnovitech) | Docker Compose, CI, `check_all.py`, deployment, OpenAI client and mock mode, search and RAG |
