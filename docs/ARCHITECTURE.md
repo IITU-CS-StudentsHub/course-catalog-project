@@ -40,7 +40,8 @@ Student features use the student profile linked to the signed-in account. An adm
 | `GET /me` | signed-in | 200 | — |
 | `GET /courses` (`is_elective`, `level`, `q` 2–100 chars, `sort`, `page`, `page_size`), `GET /courses/{id}` | all | 200 | 404 `course-not-found`, 422 |
 | `GET /courses/{id}/like` | signed-in | 200 with the account's like status | 404 |
-| `POST /courses/{id}/like` | signed-in | 200 with the course and its total, one like per account | 404 |
+| `POST /courses/{id}/like` | signed-in | 200 with the course and its total, one like per account (hidden in UI for admins) | 404 |
+| `DELETE /courses/{id}/like` | signed-in | 200 with the course and decremented total, idempotent | 404 |
 | `POST /courses` | admin | 201 | 403, 409 `course-id-taken`, 422 |
 | `PUT /courses/{id}` | admin | 200 | 403, 404, 422 |
 | `DELETE /courses/{id}` | admin | 204 | 403, 404, 409 `course-has-enrollments` |
@@ -54,7 +55,7 @@ Student features use the student profile linked to the signed-in account. An adm
 | `PUT /lessons/{id}/progress` | enrolled student | 200 with course progress | 403 without an enrolled profile, 404 lesson missing or draft, 422 |
 | `GET /courses/{id}/progress` | signed-in | 200; zeros outside an enrollment | 404 `course-not-found` |
 | `POST /enrollments` | owner, admin | 201 | 404 `course-not-found` / `student-not-found` (missing **or someone else's** `studentId`), 409 `already-enrolled`, 422 |
-| `DELETE /enrollments/{id}` | owner, admin | 204 | 404 `enrollment-not-found` (missing or someone else's) |
+| `DELETE /enrollments/{id}` | owner, admin | 204 | 404 `enrollment-not-found` (missing or someone else's), 409 `enrollment-has-certificate` (student with active certificate) |
 | `GET /enrollments` | admin | 200 | 403 |
 | `GET /students/{id}`, `GET /students/{id}/enrollments` | owner, admin | 200 | 404 `student-not-found` |
 | `POST /students` | admin | 201 | 403, 409, 422 |
@@ -98,7 +99,7 @@ The extra-feature read routes use the same access rules.
 | `Student.email` | owner, admin | nullable: a refusal nulls only this field |
 | `Enrollment.progress` | owner, admin | completed, total, percentage and next or resume target; batched by student and course |
 | `enroll` | owner, admin | shared `can_access_student`; a missing or foreign `studentId` → `GraphQLError` `NOT_FOUND`; `course-not-found`, `already-enrolled` → `userErrors` |
-| `likeCourse` | signed-in | shares the same account-level like as REST; `course-not-found` → `userErrors` |
+| `likeCourse`, `unlikeCourse` | signed-in | share the same account-level like as REST; `course-not-found` → `userErrors` |
 | `createStudent` | admin | `email-taken` → `userErrors` |
 | Limits | — | depth ≤ 5, aliases ≤ 10, `MaskErrors`, introspection off in production |
 
@@ -194,7 +195,7 @@ Live scores come from a different embedding model. Re-run the same calibration o
 
 | Requirement | Where |
 |---|---|
-| SEC-02 Argon2id, password 8–128, no composition rules | `api/security.py`, `api/schemas.py` (`RegisterIn`), `api/seed_data.py` (`bootstrap_admin`) |
+| SEC-02 Argon2id, password 15–128, no composition rules | `api/security.py`, `api/schemas.py` (`RegisterIn`), `api/seed_data.py` (`bootstrap_admin`) |
 | SEC-03 same answer and timing for a wrong e-mail or password | `api/auth.py` (`DUMMY_HASH`) |
 | SEC-04 SQL only through the ORM or parameters; `level`/`sort` are allowlists (`Literal`) | `api/routers/courses.py`; ruff rule `S608` in CI |
 | SEC-05 user text rendered as text (React escaping); `dangerouslySetInnerHTML` is not used anywhere | `web/app`, `web/components` |
