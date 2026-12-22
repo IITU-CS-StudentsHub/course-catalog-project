@@ -15,20 +15,6 @@ from models import Lesson, LessonTranscriptChunk
 
 TIMESTAMP = re.compile(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d{3}))?")
 PLAIN = re.compile(r"^\[([\d:.]+)\]\s*(.*)$")
-OVERVIEW_QUERY = re.compile(
-    r"(?:what\s+is\s+(?:this|the)\s+(?:lesson|video)\s+about"
-    r"|what\s+(?:does|is)\s+(?:this|the)\s+(?:lesson|video)\s+(?:cover|discuss|teach|talk\s+about)"
-    r"|\b(?:summarize|summary|overview|tl;dr|tldr)\b"
-    r"|о\s+ч[её]м\s+(?:этот\s+|эта\s+|это\s+)?(?:урок|видео|лекци)"
-    r"|что\s+(?:говорится|рассказывается|обсуждается|разбирается|изучается|есть)\s+(?:тут\s+|здесь\s+)?(?:в\s+|на\s+)?(?:этом\s+)?(?:видео|уроке|лекции)"
-    r"|кратк(?:ое|ий)\s+(?:содержание|обзор|пересказ)"
-    r"|главные\s+темы\s+(?:урока|видео))",
-    re.IGNORECASE,
-)
-
-
-def is_overview_question(question: str) -> bool:
-    return bool(OVERVIEW_QUERY.search(question))
 
 
 class InvalidTranscript(ValueError):
@@ -138,24 +124,38 @@ def replace(db: Session, lesson_id: int, text: str | None, cues: list[Cue], vect
     return len(cues)
 
 
-def retrieve(db: Session, lesson_id: int, vector: list[float], *, overview: bool = False) -> list[dict]:
+def retrieve(db: Session, lesson_id: int, vector: list[float], *, fallback_to_lead: bool = False) -> list[dict]:
     chunk = LessonTranscriptChunk
-    if overview:
-        rows = db.execute(
-            select(chunk.chunk_index, chunk.start_seconds, chunk.end_seconds, chunk.content)
-            .where(chunk.lesson_id == lesson_id, chunk.model == embedding_model())
-            .order_by(chunk.chunk_index).limit(4),
-        ).mappings()
-        return [dict(row) for row in rows]
     if not any(vector):
         return []
     distance = chunk.embedding.cosine_distance(vector)
-    rows = db.execute(
-        select(chunk.chunk_index, chunk.start_seconds, chunk.end_seconds, chunk.content)
-        .where(chunk.lesson_id == lesson_id, chunk.model == embedding_model(), distance <= 1 - settings.search_min_score)
-        .order_by(distance, chunk.chunk_index).limit(4),
-    ).mappings()
-    return [dict(row) for row in rows]
+    rows = [
+        dict(row)
+        for row in db.execute(
+            select(chunk.chunk_index, chunk.start_seconds, chunk.end_seconds, chunk.content)
+            .where(
+                chunk.lesson_id == lesson_id,
+                chunk.model == embedding_model(),
+                distance <= 1 - settings.search_min_score,
+            )
+            .order_by(distance, chunk.chunk_index).limit(4),
+        ).mappings()
+    ]
+    if rows or not fallback_to_lead:
+        return rows
+    # Broad/meta questions ("what is this video about?") and short cross-lingual queries can score
+    # slightly below the catalog threshold. In live mode, fall back to the 4 closest chunks of this
+    # lesson (in chronological order) so the LLM can answer strictly from the transcript or refuse
+    # off-topic questions with empty citations.
+    nearest = [
+        dict(row)
+        for row in db.execute(
+            select(chunk.chunk_index, chunk.start_seconds, chunk.end_seconds, chunk.content)
+            .where(chunk.lesson_id == lesson_id, chunk.model == embedding_model())
+            .order_by(distance, chunk.chunk_index).limit(4),
+        ).mappings()
+    ]
+    return sorted(nearest, key=lambda row: row["chunk_index"])
 
 
 async def reindex_all() -> int:
